@@ -75,7 +75,7 @@
     const reducedMotion = () =>
       Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
-    // Damped spring-physics controller for One UI 9 Edge Panel + fluid blur scrim
+    // Damped spring-physics controller for Edge Panel + fluid blur scrim
     const edgeSpring = {
       p: 0, // 0 = closed, 1 = open (>1 = elastic overshoot)
       v: 0,
@@ -139,7 +139,7 @@
       const dt = Math.min(0.032, Math.max(0.004, (ts - edgeSpring.lastTs) / 1000));
       edgeSpring.lastTs = ts;
 
-      // Slightly underdamped on open for tactile One UI 9 settle; critically damped on close
+      // Slightly underdamped on open for tactile settle; critically damped on close
       const stiffness = edgeSpring.target === 1 ? 340 : 420;
       const damping = edgeSpring.target === 1 ? 25 : 36;
       const disp = edgeSpring.p - edgeSpring.target;

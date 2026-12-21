@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Callidus OS — Interactive Mobile Shell</title>
-  <meta name="description" content="Privacy-first interactive mobile OS shell featuring a One UI 9 inspired interface combined with GrapheneOS exploit mitigation, Tails OS amnesia, adaptive mixnet chaffing, RF isolation, and automated metadata stripping." />
+  <meta name="description" content="Privacy-first interactive mobile OS shell featuring a flagship mobile interface combined with GrapheneOS exploit mitigation, Tails OS amnesia, adaptive mixnet chaffing, RF isolation, and automated metadata stripping." />
   <meta property="og:title" content="Callidus OS" />
-  <meta property="og:description" content="Privacy-first One UI 9 inspired mobile OS shell combining verified boot, hardened memory, amnesic RAM sessions, RF isolation, and mixnet routing." />
+  <meta property="og:description" content="Privacy-first flagship mobile OS shell combining verified boot, hardened memory, amnesic RAM sessions, RF isolation, and mixnet routing." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -23,10 +23,10 @@
 <body>
   <div class="stage">
     <aside class="desktop-intro">
-      <div class="kicker">Callidus OS Architecture · Release 0.3 · One UI 9 Edition</div>
-      <h1>One UI 9 fluidity. Privacy beyond GrapheneOS &amp; Tails.</h1>
+      <div class="kicker">Callidus OS Architecture · Release 0.3 · Flagship Edition</div>
+      <h1>Flagship fluidity. Privacy beyond GrapheneOS &amp; Tails.</h1>
       <p class="lead">
-        Full One UI 9 experience — Now Brief, Now Bar, frosted-glass Edge Panel, split Quick Panel with resizable sliders, App Drawer, Local Finder, App Lock, and Device Care — engineered strictly on-device with verified A/B boot, MTE memory hardening, amnesic RAM sessions, RF isolation, and multi-hop mixnet routing.
+        Full flagship OS experience — Now Brief, Now Bar, frosted-glass Edge Panel, split Quick Panel with resizable sliders, App Drawer, Local Finder, App Lock, and Device Care — engineered strictly on-device with verified A/B boot, MTE memory hardening, amnesic RAM sessions, RF isolation, and multi-hop mixnet routing.
       </p>
 
       <div class="quick-actions">
@@ -48,7 +48,7 @@
     </aside>
 
     <main class="phone-frame" id="phoneFrame" aria-label="Callidus OS Mobile Shell">
-      <!-- Authentic One UI 9 Wallpaper Layer -->
+      <!-- Authentic Flagship Wallpaper Layer -->
       <div class="phone-wallpaper" id="phoneWallpaper" aria-hidden="true"></div>
       <div class="phone-scrim" id="phoneScrim" aria-hidden="true"></div>
 
@@ -88,7 +88,7 @@
         </button>
       </header>
 
-      <!-- One UI 9 Lock Screen -->
+      <!-- Flagship Lock Screen -->
       <section id="lockScreen" class="screen lock-screen active">
         <div class="lock-top" id="lockTop">
           <div class="lock-date" id="lockDate">Mon, Dec 21</div>
@@ -138,7 +138,7 @@
           </div>
         </div>
 
-        <!-- One UI 9 Lock Screen Bottom Bar: Corner Shortcuts + Now Bar -->
+        <!-- Flagship Lock Screen Bottom Bar: Corner Shortcuts + Now Bar -->
         <div class="lock-bottom-bar">
           <button type="button" class="lock-corner-btn" id="lockShortcutTorch" aria-label="Toggle Flashlight" title="Flashlight">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12v4z"/><line x1="6" y1="6" x2="18" y2="6"/></svg>
@@ -156,7 +156,7 @@
         </div>
       </section>
 
-      <!-- One UI 9 Home Screen -->
+      <!-- Flagship Home Screen -->
       <section id="homeScreen" class="screen home-screen">
         <!-- On-Device Now Brief Card (Zero Cloud Telemetry) -->
         <div class="now-brief-card" id="openPrivacyCard">
@@ -195,7 +195,7 @@
         </nav>
       </section>
 
-      <!-- Active App View (One UI 9 Viewing + Interaction Split) -->
+      <!-- Active App View (Flagship Viewing + Interaction Split) -->
       <section id="appScreen" class="screen app-screen">
         <div class="app-viewing-header">
           <div class="app-nav-row">
@@ -207,10 +207,10 @@
         <div id="appBody" class="app-body"></div>
       </section>
 
-      <!-- One UI 9 Edge Panel Handle, Fluid Blur Scrim & Spring Drawer -->
+      <!-- Flagship Edge Panel Handle, Fluid Blur Scrim & Spring Drawer -->
       <button type="button" class="edge-handle" id="edgeHandle" aria-label="Open Edge Panel" aria-expanded="false" aria-controls="edgePanel" title="Edge Panel"></button>
       <div id="edgeScrim" class="edge-scrim hidden" aria-hidden="true"></div>
-      <aside id="edgePanel" class="edge-panel hidden" aria-label="One UI 9 Edge Panel" aria-hidden="true">
+      <aside id="edgePanel" class="edge-panel hidden" aria-label="Flagship Edge Panel" aria-hidden="true">
         <div class="edge-panel-head">
           <strong>Edge Panel</strong>
           <button type="button" class="edge-close-btn" id="closeEdgeBtn" aria-label="Close Edge Panel">Close</button>
@@ -221,7 +221,7 @@
         <div class="edge-tools-list" id="edgeToolsList"></div>
       </aside>
 
-      <!-- One UI 9 Split Notifications & Quick Panel -->
+      <!-- Flagship Split Notifications & Quick Panel -->
       <section id="shadeOverlay" class="shade-overlay hidden" aria-label="Quick Panel and Notifications">
         <div class="shade-top-bar">
           <div class="shade-split-tabs" role="tablist" aria-label="Panel view">
@@ -236,6 +236,13 @@
 
         <!-- Quick Panel Pane -->
         <div id="shadeQuickPane" class="shade-pane">
+          <div id="quickThermalBanner" class="quick-thermal-banner hidden" role="alert" aria-live="polite">
+            <span class="thermal-banner-icon">⚠️</span>
+            <div class="thermal-banner-text">
+              <strong>Thermal Throttling Engaged</strong>
+              <small id="quickThermalSub">SoC core temp exceeds 75°C · Frequencies dynamically capped</small>
+            </div>
+          </div>
           <div id="shadeCustomizeBar" class="shade-customize-bar hidden"></div>
           <div class="shade-hero-tiles" id="shadeHeroTiles"></div>
           <div class="shade-grid" id="shadeToggles"></div>
@@ -255,7 +262,7 @@
               <input type="range" id="volumeSlider" min="0" max="100" value="70" aria-label="Media volume" />
             </div>
             <div class="shade-standalone-row">
-              <button type="button" class="shade-standalone-dark" id="shadeDarkBtn" title="Independent Dark Mode toggle (One UI 9)">
+              <button type="button" class="shade-standalone-dark" id="shadeDarkBtn" title="Independent Dark Mode toggle (Flagship)">
                 <strong id="shadeDarkLabel">Dark Mode</strong>
                 <small id="shadeDarkSub">On</small>
               </button>
@@ -279,7 +286,7 @@
         </div>
       </section>
 
-      <!-- One UI 9 Frosted App Drawer -->
+      <!-- Flagship Frosted App Drawer -->
       <section id="drawerOverlay" class="shade-overlay drawer-overlay hidden" aria-label="App Drawer">
         <div class="shade-head">
           <strong>All Apps</strong>
@@ -305,7 +312,7 @@
         <div class="finder-results" id="finderResults"></div>
       </section>
 
-      <!-- One UI 9 App Lock Sheet -->
+      <!-- Flagship App Lock Sheet -->
       <section id="appLockOverlay" class="applock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
         <div class="applock-sheet">
           <div class="applock-icon" aria-hidden="true">
@@ -325,7 +332,7 @@
         </div>
       </section>
 
-      <!-- One UI 9 Recents App Switcher (Horizontal Perspective Deck) -->
+      <!-- Flagship Recents App Switcher (Horizontal Perspective Deck) -->
       <section id="recentsOverlay" class="shade-overlay recents-overlay hidden" aria-label="Recent Apps">
         <div class="shade-head">
           <div>
@@ -357,7 +364,7 @@
       <!-- Shared-Element Hero Morph Layer -->
       <div class="hero-morph-layer hidden" id="heroMorphLayer" aria-hidden="true"></div>
 
-      <!-- One UI Navigation Bar (Gesture Pill or 3-Button toggleable in Settings) -->
+      <!-- FlagshipNavigation Bar (Gesture Pill or 3-Button toggleable in Settings) -->
       <nav class="gesture-bar" id="gestureBar" aria-label="System navigation">
         <button type="button" class="nav-micro" id="openShadeNavBtn" aria-label="Quick Panel">Panel</button>
         <button type="button" class="home-indicator" id="homeBar" aria-label="Return to Home Screen"></button>

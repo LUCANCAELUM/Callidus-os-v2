@@ -685,6 +685,7 @@ const KERNEL_SYSCTL_DEFS = [
 function createDefaultKernelConfig() {
   return {
     governor: "schedutil",
+    thermalPolicy: "dynamic",
     availableGovernors: KERNEL_GOVERNORS,
     lsms: [
       { id: "selinux", label: "SELinux", mode: "enforcing", safeMode: "enforcing", note: "Mandatory Access Control for Android domains & device nodes" },
@@ -830,6 +831,7 @@ function buildStatusSnapshot() {
     phone: phoneStore.snapshot(os.persona),
     kernelConfig: {
       governor: os.kernelConfig.governor,
+      thermalPolicy: os.kernelConfig.thermalPolicy,
       availableGovernors: os.kernelConfig.availableGovernors,
       lsms: os.kernelConfig.lsms.map((l) => ({ ...l, allowedModes: KERNEL_LSM_MODES[l.id] || [l.mode] })),
       sysctl: os.kernelConfig.sysctl.map((s) => ({ ...s })),
@@ -1326,6 +1328,16 @@ app.post("/api/kernel/governor", (req, res) => {
   }
   os.kernelConfig.governor = gov;
   os.lastAction = `CPU governor profile set to ${gov}`;
+  res.json(buildStatusSnapshot());
+});
+
+app.post("/api/kernel/thermal", (req, res) => {
+  const policy = String(req.body?.policy || "");
+  if (!["dynamic", "aggressive", "disabled"].includes(policy)) {
+    return res.status(400).json({ error: "Invalid thermal policy" });
+  }
+  os.kernelConfig.thermalPolicy = policy;
+  os.lastAction = `Automated thermal policy set to ${policy}`;
   res.json(buildStatusSnapshot());
 });
 

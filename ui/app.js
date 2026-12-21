@@ -52,7 +52,7 @@ const MODE_LABELS = {
   stealth_bridge: "Stealth Bridge",
 };
 
-const PREFS_KEY = "callidus_oneui9_prefs_v1";
+const PREFS_KEY = "callidus_ui_prefs_v1";
 const DEFAULT_PREFS = {
   themeLight: false,
   clockStyle: "default",
@@ -785,6 +785,21 @@ function renderShade() {
 
   renderShadeCustomizeBar();
 
+  const thermalBanner = document.getElementById("quickThermalBanner");
+  if (thermalBanner) {
+    const policy = osState.kernelConfig?.thermalPolicy || "dynamic";
+    const threshold = policy === "aggressive" ? 70 : 75;
+    const estTemp = Math.round(cpuAmbientC + (cpuWorkloadPct / 100) * 36 + 18);
+    const isThrottling = policy !== "disabled" && estTemp >= threshold;
+    thermalBanner.classList.toggle("hidden", !isThrottling);
+    const sub = document.getElementById("quickThermalSub");
+    if (sub) {
+      sub.textContent = isThrottling
+        ? `SoC core temp ${estTemp}°C exceeds threshold (${threshold}°C) · Dynamic throttling engaged`
+        : "Thermal parameters nominal";
+    }
+  }
+
   // Hero 2-column pills (RF Cut + Mixnet Chaff)
   const hero = document.getElementById("shadeHeroTiles");
   clearNode(hero);
@@ -810,7 +825,7 @@ function renderShade() {
     hero.appendChild(tile);
   });
 
-  // 8 Round One UI 9 Tiles
+  // 8 Round Flagship Tiles
   const grid = document.getElementById("shadeToggles");
   clearNode(grid);
   const qt = osState.phone?.quickToggles || { dnd: false, torch: false };
@@ -1380,7 +1395,7 @@ function renderSettingsApp(body, titleEl, metaEl) {
     titleEl.textContent = "Display";
     const block = el("div", "section-block");
     block.appendChild(
-      makeToggleRow("Theme Appearance", "One UI 9 silk-glass light / dark", !prefs.themeLight, "Dark", "Light", true, () => {
+      makeToggleRow("Theme Appearance", "Flagship silk-glass light / dark", !prefs.themeLight, "Dark", "Light", true, () => {
         prefs.themeLight = !prefs.themeLight;
         savePrefs();
         applyUiPrefs();
@@ -1406,7 +1421,7 @@ function renderSettingsApp(body, titleEl, metaEl) {
 
     const clockRow = el("div", "row");
     const cLabel = el("div", "row-label");
-    cLabel.append(el("span", "", "Lock Clock Style"), el("small", "", "Adaptive One UI 9 typography"));
+    cLabel.append(el("span", "", "Lock Clock Style"), el("small", "", "Adaptive flagship typography"));
     const cSel = el("select");
     cSel.style.width = "120px";
     [["default", "Classic"], ["stacked", "Stacked"], ["minimal", "Minimal"], ["mono", "Mono"]].forEach(([v, t]) => {
@@ -1879,6 +1894,57 @@ function renderSettingsApp(body, titleEl, metaEl) {
       return;
     }
 
+    const docBtn = el("button", "btn btn-secondary btn-block", "📖 Kernel Hardening & Governor Documentation (Markdown Guide)");
+    docBtn.type = "button";
+    docBtn.style.marginBottom = "10px";
+
+    let showDoc = false;
+    const docCard = el("div", "section-block hidden");
+    docCard.style.fontSize = "12px";
+    docCard.style.lineHeight = "1.5";
+    docCard.style.background = "var(--surface-elevated)";
+    docCard.style.border = "1px solid var(--border-strong)";
+
+    docBtn.onclick = () => {
+      showDoc = !showDoc;
+      docCard.classList.toggle("hidden", !showDoc);
+      docBtn.textContent = showDoc ? "📖 Hide Kernel Documentation" : "📖 Kernel Hardening & Governor Documentation (Markdown Guide)";
+    };
+
+    docCard.innerHTML = `
+      <h4 style="margin:0 0 6px 0; color:var(--accent);">Callidus OS Kernel Documentation & Hardening Guide</h4>
+      <p style="margin:0 0 8px 0; color:var(--muted);">This markdown reference details the CPU frequency scaling governors, Linux Security Module (LSM) hooks, and sysctl hardening flags enforced in Callidus OS.</p>
+      
+      <h5 style="margin:10px 0 4px 0; color:var(--text);">1. CPU Governor Profiles</h5>
+      <ul style="margin:0 0 10px 16px; padding:0; color:var(--muted);">
+        <li><strong>schedutil:</strong> Balanced scheduler-driven DVFS scaling. Dynamically scales frequencies based on task sched-util metrics.</li>
+        <li><strong>powersave:</strong> Locks frequency floor to minimum state for maximum battery endurance and minimal thermal output.</li>
+        <li><strong>conservative:</strong> Gradual frequency ramp-up curve to prevent sudden thermal spikes during bursty workloads.</li>
+        <li><strong>performance:</strong> Maximum clock speeds for low-latency bursts, bypassing energy-saving power states.</li>
+      </ul>
+
+      <h5 style="margin:10px 0 4px 0; color:var(--text);">2. Linux Security Module (LSM) Hooks</h5>
+      <ul style="margin:0 0 10px 16px; padding:0; color:var(--muted);">
+        <li><strong>SELinux (Enforcing):</strong> Mandatory Access Control enforcing strict separation between Android application domains and device nodes.</li>
+        <li><strong>AppArmor:</strong> Profile-based LSM safeguarding container and background sandbox processes.</li>
+        <li><strong>Lockdown LSM (Confidentiality):</strong> Blocks raw /dev/mem inspection, kexec kernel replacement, and unsigned kernel module reads.</li>
+        <li><strong>Yama ptrace:</strong> Restricts process memory inspection and attachment to privileged debuggers.</li>
+        <li><strong>Landlock:</strong> Unprivileged filesystem sandboxing for zero-trust background workers.</li>
+      </ul>
+
+      <h5 style="margin:10px 0 4px 0; color:var(--text);">3. Kernel Hardening Sysctl Flags</h5>
+      <ul style="margin:0 0 4px 16px; padding:0; color:var(--muted);">
+        <li><strong>kernel.kptr_restrict = 2:</strong> Completely hides kernel symbol addresses from unprivileged users to mitigate pointer leak exploits.</li>
+        <li><strong>kernel.dmesg_restrict = 1:</strong> Restricts unprivileged access to kernel ring buffer log diagnostics.</li>
+        <li><strong>kernel.unprivileged_bpf_disabled = 1:</strong> Blocks unprivileged eBPF JIT loading to prevent kernel attack surface expansion.</li>
+        <li><strong>kernel.io_uring_disabled = 2:</strong> Disables the io_uring asynchronous I/O interface to prevent kernel vulnerability exploits.</li>
+        <li><strong>kernel.randomize_va_space = 2:</strong> Full Address Space Layout Randomization (ASLR) entropy for stack, heap, and libraries.</li>
+        <li><strong>vm.mmap_rnd_bits = 32:</strong> Maximum ARM64 memory mapping random offset bits.</li>
+      </ul>
+    `;
+    body.appendChild(docBtn);
+    body.appendChild(docCard);
+
     // 0. Interactive CPU Frequency Scaling Graph & Thermal Throttle Visualizer
     const vizBlock = el("div", "section-block cpu-viz-card");
     vizBlock.appendChild(el("div", "section-title", "CPU Frequency & Thermal Throttle"));
@@ -2080,6 +2146,38 @@ function renderSettingsApp(body, titleEl, metaEl) {
     }
     body.appendChild(govBlock);
 
+    // 1.5 Automated Thermal Policy Selector
+    const thermalBlock = el("div", "section-block");
+    thermalBlock.appendChild(el("div", "section-title", "Automated Thermal Policy (75°C Threshold)"));
+    thermalBlock.appendChild(el("p", "muted-note", "Dynamically throttles CPU frequency ceiling when core temperatures exceed threshold."));
+    const thermalGrid = el("div", "cmd-chips");
+    thermalGrid.style.marginTop = "10px";
+    [
+      ["dynamic", "Dynamic (75°C)"],
+      ["aggressive", "Aggressive (70°C)"],
+      ["disabled", "Disabled"],
+    ].forEach(([policyKey, policyLabel]) => {
+      const active = (kc.thermalPolicy || "dynamic") === policyKey;
+      const btn = el("button", `cmd-chip${active ? " active" : ""}`, policyLabel);
+      btn.type = "button";
+      if (active) {
+        btn.style.borderColor = "var(--accent)";
+        btn.style.color = "var(--accent)";
+      }
+      btn.onclick = async () => {
+        applyState(
+          await apiRequest("/api/kernel/thermal", {
+            method: "POST",
+            body: JSON.stringify({ policy: policyKey }),
+          })
+        );
+        openApp("settings", true);
+      };
+      thermalGrid.appendChild(btn);
+    });
+    thermalBlock.appendChild(thermalGrid);
+    body.appendChild(thermalBlock);
+
     // 2. LSM Security Hooks (SELinux / AppArmor / Lockdown / Yama / Landlock)
     const lsmBlock = el("div", "section-block");
     lsmBlock.appendChild(el("div", "section-title", "LSM Security Hooks"));
@@ -2152,10 +2250,10 @@ function renderSettingsApp(body, titleEl, metaEl) {
   if (settingsView === "about") {
     titleEl.textContent = "About OS";
     const block = el("div", "section-block");
-    block.appendChild(el("div", "kv-line", `Edition: Callidus OS v${osState.version} · One UI 9`));
+    block.appendChild(el("div", "kv-line", `Edition: Callidus OS v${osState.version} · Flagship Edition`));
     block.appendChild(el("div", "kv-line", `Attestation: ${osState.attestation}`));
     block.appendChild(el("div", "kv-line", `Active Partition: ${osState.slot} · Read-Only`));
-    block.appendChild(el("p", "muted-note", "Interactive architecture simulator demonstrating hardened security, sandboxed Android compatibility, and One UI 9 ergonomics."));
+    block.appendChild(el("p", "muted-note", "Interactive architecture simulator demonstrating hardened security, sandboxed Android compatibility, and flagship ergonomics."));
     const replay = el("button", "btn btn-primary btn-block", "Replay 3D Boot Animation");
     replay.type = "button";
     replay.style.marginTop = "10px";

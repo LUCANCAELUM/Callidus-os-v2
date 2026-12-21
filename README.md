@@ -2,13 +2,13 @@
 
 > **C**ryptographic **A**nonymity, **L**east-Privilege, **L**ayer-Isolated, **I**mmutable, **D**eterministic, **U**nlinkable **S**andbox
 
-Callidus OS combines a **One UI 9 inspired privacy-first interactive mobile OS shell** (`ui/`, `server.js`, `phone-store.js`) with a **turnkey Linux AOSP build suite** (`os-build/`) for building, signing with your own offline RSA-4096 AVB key, and flashing onto supported unlocked-bootloader ARM64 phones.
+Callidus OS combines a **privacy-first interactive mobile OS shell** (`ui/`, `server.js`, `phone-store.js`) with a **turnkey Linux AOSP build suite** (`os-build/`) for building, signing with your own offline RSA-4096 AVB key, and flashing onto supported unlocked-bootloader ARM64 phones.
 
 ---
 
 ## 📸 System UI Snippets & Screenshots
 
-### 1. One UI 9 Lock Screen & Mobile Shell
+### 1. Lock Screen & Mobile Shell
 > *Featuring glassmorphic lock widgets, privacy status pill, notification threads, now playing bar, and silk-glass typography.*
 
 ![Callidus OS Lock Screen & Shell](src/assets/images/callidus_os_ui_showcase_1797856310232.jpg)
@@ -21,7 +21,7 @@ Callidus OS combines a **One UI 9 inspired privacy-first interactive mobile OS s
 ---
 
 ## Key Features in `v0.3.0`
-- **One UI 9 Mobile Shell & Gesture Architecture:** Unified 60fps pointer-driven gesture controller, predictive edge-back left/right swipes with directional arrow puck, shared-element icon-to-window hero morphing, Gesture Pill drag-to-home/recents/scrubbing, and 3-button parity.
+- **Mobile Shell & Gesture Architecture:** Unified 60fps pointer-driven gesture controller, predictive edge-back left/right swipes with directional arrow puck, shared-element icon-to-window hero morphing, Gesture Pill drag-to-home/recents/scrubbing, and 3-button parity.
 - **Spring-Physics & Fluid Blur Edge Panel:** Handle slide-out interaction with damped spring physics, elastic overshoot, staggered app/tool tile entrances, and progressive backdrop blur scrim.
 - **Split Notifications & Quick Panel Shade:** Independent pull-down zones, horizontal swipe switching, grouped notification cards with inline quick replies and sweep dismiss, and resizable brightness/volume sliders with live percentage glow.
 - **Every Android Settings Category:** Complete Android settings architecture including Display & Wallpaper, Sound & Vibration, Battery & Saver, Storage & Memory, Network & Internet, Connected Devices, Apps & Notifications, Lock Screen & Security, Privacy & Permissions, Play Store & APK, Accessibility, Linux Kernel Config, System & Developer, and About OS with live search.

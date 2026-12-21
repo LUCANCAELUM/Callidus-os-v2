@@ -12,7 +12,7 @@
   --text: #f5f7fb;
   --text-secondary: #cfd8e8;
   --muted: #93a1b8;
-  /* One UI 9 Signature Blue + Privacy Shield Emerald */
+  /* Flagship Signature Blue + Privacy Shield Emerald */
   --oui-blue: #3b82ff;
   --oui-blue-ink: #ffffff;
   --oui-blue-soft: rgba(59, 130, 255, 0.2);
@@ -23,7 +23,7 @@
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.18);
   --phone-bezel: #222938;
-  --phone-wallpaper: url("assets/oneui9-dark.jpg");
+  --phone-wallpaper: url("assets/Flagship-dark.jpg");
   --phone-scrim: linear-gradient(180deg, rgba(6, 10, 18, 0.36) 0%, rgba(6, 10, 18, 0.16) 45%, rgba(6, 10, 18, 0.62) 100%);
   --phone-app-scrim: rgba(9, 13, 21, 0.9);
   --phone-shadow: 0 36px 96px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -59,7 +59,7 @@ body.theme-light {
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.12);
   --phone-bezel: #64748b;
-  --phone-wallpaper: url("assets/oneui9-light.jpg");
+  --phone-wallpaper: url("assets/Flagship-light.jpg");
   --phone-scrim: linear-gradient(180deg, rgba(245, 248, 255, 0.34) 0%, rgba(245, 248, 255, 0.12) 48%, rgba(230, 238, 250, 0.56) 100%);
   --phone-app-scrim: rgba(244, 247, 252, 0.94);
   --phone-shadow: 0 32px 76px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.08);
@@ -369,7 +369,7 @@ button:active {
 }
 
 /* ===================================================
-   GALAXY FLAGSHIP SHELL (One UI 9)
+   GALAXY FLAGSHIP SHELL (Flagship)
    =================================================== */
 .phone-frame {
   width: 394px;
@@ -457,7 +457,7 @@ body.theme-light .phone-frame.home-active .phone-scrim {
   z-index: 8;
 }
 
-/* Split Status Bar (One UI 9: Left = Notifs, Right = Quick Panel) */
+/* Split Status Bar (Flagship: Left = Notifs, Right = Quick Panel) */
 .status-bar {
   display: flex;
   justify-content: space-between;
@@ -525,7 +525,7 @@ body.theme-light .phone-frame.home-active .phone-scrim {
 }
 
 /* ===================================================
-   LOCK SCREEN (One UI 9 Adaptive Clock + Now Bar)
+   LOCK SCREEN (Flagship Adaptive Clock + Now Bar)
    =================================================== */
 .lock-screen {
   justify-content: space-between;
@@ -564,7 +564,7 @@ body.theme-light .lock-time {
   text-shadow: 0 4px 18px rgba(255, 255, 255, 0.65);
 }
 
-/* One UI 9 Lock Clock Styles */
+/* Flagship Lock Clock Styles */
 .phone-frame[data-clock-style="stacked"] .lock-time {
   font-size: 68px;
   font-weight: 800;
@@ -865,7 +865,7 @@ body.theme-light .lock-time {
   overflow: hidden;
 }
 
-/* One UI 9 Lock Screen Bottom Bar: Shortcuts + Now Bar */
+/* Flagship Lock Screen Bottom Bar: Shortcuts + Now Bar */
 .lock-bottom-bar {
   width: 100%;
   display: flex;
@@ -1067,7 +1067,7 @@ body.theme-light .lock-time {
   background: var(--surface-elevated);
 }
 
-/* One UI 9 App Grid & Iconic Squircle Gradients */
+/* Flagship App Grid & Iconic Squircle Gradients */
 .app-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1097,7 +1097,7 @@ body.theme-light .lock-time {
 .icon-box {
   width: 54px;
   height: 54px;
-  border-radius: 20px; /* Signature One UI Squircle */
+  border-radius: 20px; /* Signature FlagshipSquircle */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1135,7 +1135,7 @@ body.theme-light .lock-time {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
-/* Authentic One UI 9 Per-App Squircle Tonal Palettes */
+/* Authentic Flagship Per-App Squircle Tonal Palettes */
 .icon-box[data-app="phone"], .dock-btn[data-app="phone"] .dock-icon-inner { background: linear-gradient(145deg, #22c55e, #15803d); }
 .icon-box[data-app="messages"], .dock-btn[data-app="messages"] .dock-icon-inner { background: linear-gradient(145deg, #3b82ff, #1d4ed8); }
 .icon-box[data-app="contacts"] { background: linear-gradient(145deg, #f97316, #c2410c); }
@@ -1249,7 +1249,7 @@ body.theme-light .lock-time {
 }
 
 /* ===================================================
-   ACTIVE APP SCREEN (One UI 9 Viewing + Interaction)
+   ACTIVE APP SCREEN (Flagship Viewing + Interaction)
    =================================================== */
 .app-screen {
   padding: 6px 16px 40px;
@@ -1306,7 +1306,7 @@ body.theme-light .lock-time {
   font-size: 13px;
 }
 
-/* One UI 9 Rounded Grouped Card Sections */
+/* Flagship Rounded Grouped Card Sections */
 .section-block {
   padding: 14px 16px;
   border-radius: var(--radius-oui);
@@ -1390,7 +1390,7 @@ body.theme-light .lock-time {
   color: #fff;
 }
 
-/* One UI 9 Grouped Settings Menu */
+/* Flagship Grouped Settings Menu */
 .oui-settings-group {
   border-radius: var(--radius-oui);
   background: var(--surface);
@@ -1464,7 +1464,7 @@ body.theme-light .lock-time {
 }
 
 /* ===================================================
-   EDGE PANEL (One UI 9 Spring-Physics & Fluid Blur)
+   EDGE PANEL (Flagship Spring-Physics & Fluid Blur)
    =================================================== */
 .edge-handle {
   position: absolute;
@@ -1762,7 +1762,7 @@ body.theme-light .edge-panel::before {
 }
 
 /* ===================================================
-   SPLIT QUICK PANEL & NOTIFICATIONS (One UI 9)
+   SPLIT QUICK PANEL & NOTIFICATIONS (Flagship)
    =================================================== */
 .shade-overlay {
   position: absolute;
@@ -1961,7 +1961,7 @@ body.theme-light .edge-panel::before {
   color: var(--accent-ink);
 }
 
-/* One UI 9 Resizable Sliders + Independent Dark Mode */
+/* Flagship Resizable Sliders + Independent Dark Mode */
 .shade-sliders-wrap {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3743,6 +3743,51 @@ body.theme-light .cpu-graph-svg {
   accent-color: var(--oui-blue);
 }
 
+.quick-thermal-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.42);
+  color: #fca5a5;
+  box-shadow: 0 8px 24px rgba(239, 68, 68, 0.2);
+  animation: thermalPulse 1.8s infinite ease-in-out;
+  margin-bottom: 4px;
+}
+
+@keyframes thermalPulse {
+  0%, 100% { border-color: rgba(239, 68, 68, 0.42); box-shadow: 0 8px 24px rgba(239, 68, 68, 0.2); }
+  50% { border-color: rgba(239, 68, 68, 0.85); box-shadow: 0 8px 32px rgba(239, 68, 68, 0.4); }
+}
+
+.quick-thermal-banner.hidden {
+  display: none !important;
+}
+
+.thermal-banner-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.thermal-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.thermal-banner-text strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fef2f2;
+}
+
+.thermal-banner-text small {
+  font-size: 10px;
+  color: #fca5a5;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .screen.app-screen,
   .shade-overlay,
@@ -3754,7 +3799,8 @@ body.theme-light .cpu-graph-svg {
   .nowbar-expand-sheet,
   .notif-group-card,
   .recent-deck-card,
-  .hero-morph-layer {
+  .hero-morph-layer,
+  .quick-thermal-banner {
     animation: none !important;
     transition: none !important;
     transition-delay: 0ms !important;
