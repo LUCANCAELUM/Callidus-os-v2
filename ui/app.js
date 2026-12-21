@@ -63,6 +63,8 @@ const DEFAULT_PREFS = {
   quickExpandedSliders: false,
   quickCompactMedia: false,
   quickShowDarkStandalone: true,
+  iconScale: 1,
+  wallpaperDim: 0.12,
   lockedApps: [],
   hiddenApps: [],
 };
@@ -121,6 +123,13 @@ let selectedBuildFileId = "kernel-config";
 let cachedPlatformArtifacts = null;
 let lastAvbPreview = null;
 let permTab = "requests";
+let settingsQuery = "";
+let expandedNotifGroups = new Set(["Shield", "Messages", "Mail", "Battery Saver"]);
+let cpuWorkloadPct = 38;
+let cpuAmbientC = 24;
+let cpuFreqHistory = [1.4, 1.55, 1.62, 1.48, 1.7, 1.64, 1.58, 1.75, 1.68, 1.6, 1.72, 1.66];
+let cpuVizTimer = null;
+let recentScrubIndex = 0;
 
 async function apiRequest(url, options = {}) {
   const res = await fetch(url, {
@@ -242,7 +251,7 @@ function applyUiPrefs() {
   const edgeHandle = document.getElementById("edgeHandle");
   if (edgeHandle) edgeHandle.classList.toggle("hidden", !prefs.edgeEnabled);
   if (!prefs.edgeEnabled) {
-    document.getElementById("edgePanel").classList.add("hidden");
+    closeEdgePanel();
   }
 
   const speedEl = document.getElementById("statusNetSpeed");
@@ -256,6 +265,9 @@ function applyUiPrefs() {
 
   const mediaCard = document.getElementById("shadeMediaCard");
   if (mediaCard) mediaCard.classList.toggle("compact", Boolean(prefs.quickCompactMedia));
+
+  frame.style.setProperty("--icon-scale", String(prefs.iconScale ?? 1));
+  frame.style.setProperty("--wallpaper-dim", prefs.themeLight ? "0" : String(prefs.wallpaperDim ?? 0.12));
 
   updateNetSpeed();
 }
@@ -370,6 +382,133 @@ function updateNowBar() {
   titleEl.textContent = osState?.persona === "decoy" ? "Decoy Active" : "Shield Active";
   subEl.textContent = `${hopLabel} · ${osState?.amnesicMode ? "Amnesic" : "Standard"}`;
   actionBtn.textContent = "Next";
+  const expandSheet = document.getElementById("nowBarExpandSheet");
+  if (expandSheet && !expandSheet.classList.contains("hidden")) {
+    renderNowBarExpandSheet();
+  }
+}
+
+function parseMmSs(str) {
+  if (!str || typeof str !== "string") return 0;
+  const parts = str.split(":").map((n) => Number(n) || 0);
+  return parts.length === 2 ? parts[0] * 60 + parts[1] : 0;
+}
+
+function renderNowBarExpandSheet() {
+  const sheet = document.getElementById("nowBarExpandSheet");
+  const titleEl = document.getElementById("nowBarExpandTitle");
+  const body = document.getElementById("nowBarExpandBody");
+  if (!sheet || !titleEl || !body) return;
+  clearNode(body);
+
+  const media = typeof window.getCallidusMediaMeta === "function" ? window.getCallidusMediaMeta() : null;
+  if (nowBarMode === 1 && media) {
+    titleEl.textContent = "Now Playing";
+    const info = el("div", "", "");
+    info.append(
+      el("strong", "", media.title),
+      el("div", "sub", `${media.artist} · ${media.playing ? "Playing" : "Paused"}`)
+    );
+    const total = Math.max(1, parseMmSs(media.duration));
+    const cur = Math.min(total, parseMmSs(media.progress));
+    const pct = Math.round((cur / total) * 100);
+    const track = el("div", "nowbar-progress-track");
+    const fill = el("div", "nowbar-progress-fill");
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+    const times = el("div", "row");
+    times.append(el("small", "", media.progress), el("small", "", media.duration));
+
+    const ctrlRow = el("div", "btn-row");
+    const prevBtn = el("button", "btn btn-secondary btn-compact", "Prev");
+    prevBtn.type = "button";
+    prevBtn.onclick = () => {
+      triggerHaptic(8);
+      window.controlCallidusMedia?.("prev");
+      updateNowBar();
+    };
+    const playBtn = el("button", "btn btn-primary btn-compact", media.playing ? "Pause" : "Play");
+    playBtn.type = "button";
+    playBtn.onclick = () => {
+      triggerHaptic(10);
+      window.controlCallidusMedia?.("toggle");
+      updateNowBar();
+    };
+    const nextBtn = el("button", "btn btn-secondary btn-compact", "Next");
+    nextBtn.type = "button";
+    nextBtn.onclick = () => {
+      triggerHaptic(8);
+      window.controlCallidusMedia?.("next");
+      updateNowBar();
+    };
+    ctrlRow.append(prevBtn, playBtn, nextBtn);
+    body.append(info, track, times, ctrlRow);
+    return;
+  }
+
+  if (nowBarMode === 2 && (media?.callActive || media?.timerRunning)) {
+    if (media.callActive) {
+      titleEl.textContent = "Encrypted Call";
+      body.append(
+        el("strong", "", media.callName),
+        el("div", "sub", `${media.callTime} · End-to-end sealed audio`)
+      );
+      const track = el("div", "nowbar-progress-track");
+      const fill = el("div", "nowbar-progress-fill");
+      fill.style.width = "100%";
+      track.appendChild(fill);
+      body.appendChild(track);
+    } else {
+      titleEl.textContent = "On-Device Timer";
+      body.append(
+        el("strong", "", media.timerLeft),
+        el("div", "sub", "Running locally with zero wake-lock telemetry")
+      );
+      const track = el("div", "nowbar-progress-track");
+      const fill = el("div", "nowbar-progress-fill");
+      fill.style.width = "64%";
+      track.appendChild(fill);
+      body.appendChild(track);
+    }
+    const modeRow = el("div", "btn-row");
+    const cycleBtn = el("button", "btn btn-secondary btn-compact", "Cycle Activity");
+    cycleBtn.type = "button";
+    cycleBtn.onclick = () => {
+      nowBarMode = (nowBarMode + 1) % 3;
+      updateNowBar();
+    };
+    modeRow.appendChild(cycleBtn);
+    body.appendChild(modeRow);
+    return;
+  }
+
+  const browserPolicy = osState?.policies?.find((p) => p.appId === "anon-browser");
+  const hopLabel = browserPolicy?.mode === "offline" ? "Offline" : `${browserPolicy?.hops?.length || 3}-Hop Mixnet`;
+  const chaffOn = Boolean(osState?.chaffActive);
+  titleEl.textContent = osState?.persona === "decoy" ? "Decoy Session" : "Shield Live Activity";
+  body.append(
+    el("strong", "", `${hopLabel} · Epoch #${osState?.epoch ?? 0}`),
+    el("div", "sub", `${chaffOn ? "Cover chaffing active" : "Cover chaffing paused"} · ${osState?.amnesicMode ? "Amnesic RAM" : "Standard"}`)
+  );
+  const track = el("div", "nowbar-progress-track");
+  const fill = el("div", "nowbar-progress-fill");
+  fill.style.width = chaffOn ? "82%" : "36%";
+  track.appendChild(fill);
+  const actions = el("div", "btn-row");
+  const shieldBtn = el("button", "btn btn-primary btn-compact", "Open Shield");
+  shieldBtn.type = "button";
+  shieldBtn.onclick = () => {
+    sheet.classList.add("hidden");
+    openApp("shield");
+  };
+  const cycleBtn = el("button", "btn btn-secondary btn-compact", "Next Card");
+  cycleBtn.type = "button";
+  cycleBtn.onclick = () => {
+    nowBarMode = (nowBarMode + 1) % 3;
+    updateNowBar();
+  };
+  actions.append(shieldBtn, cycleBtn);
+  body.append(track, actions);
 }
 
 function renderNowBrief() {
@@ -526,9 +665,9 @@ function renderEdgePanel() {
     if (!meta) return;
     const tile = el("button", "edge-app-tile");
     tile.type = "button";
+    tile.dataset.app = id;
     tile.append(buildAppIconBox(meta), el("span", "", meta.label));
     tile.onclick = () => {
-      document.getElementById("edgePanel").classList.add("hidden");
       openApp(id);
     };
     appsList.appendChild(tile);
@@ -538,7 +677,7 @@ function renderEdgePanel() {
   const tools = [
     ["Rotate ID & Circuits", "", async () => {
       applyState(await apiRequest("/api/identity/rotate", { method: "POST" }));
-      document.getElementById("edgePanel").classList.add("hidden");
+      closeEdgePanel();
     }],
     [qt.torch ? "Turn Off Torch" : "Flashlight On", "", async () => {
       applyState(await apiRequest("/api/phone/quick", { method: "POST", body: JSON.stringify({ torch: !qt.torch }) }));
@@ -548,14 +687,14 @@ function renderEdgePanel() {
     }],
     ["Scrub RAM Now", "", async () => {
       applyState(await apiRequest("/api/mem/scrub", { method: "POST" }));
-      document.getElementById("edgePanel").classList.add("hidden");
+      closeEdgePanel();
     }],
     ["Replay 3D Boot", "", () => {
-      document.getElementById("edgePanel").classList.add("hidden");
+      closeEdgePanel();
       triggerBoot3D();
     }],
     ["Lock & Wipe Session", "danger", async () => {
-      document.getElementById("edgePanel").classList.add("hidden");
+      closeEdgePanel();
       applyState(await apiRequest("/api/lock", { method: "POST" }));
       showScreen("lockScreen");
     }],
@@ -718,7 +857,7 @@ function renderShade() {
     alertBanner.appendChild(fixBtn);
   }
 
-  // Notifications List
+  // Grouped Notifications List (expandable threads + quick reply)
   const notifs = document.getElementById("shadeNotifs");
   clearNode(notifs);
   const items = osState.phone?.notifications || [];
@@ -726,17 +865,72 @@ function renderShade() {
     notifs.appendChild(el("p", "muted-note", "All caught up."));
     return;
   }
+  const groups = new Map();
   items.forEach((n) => {
-    const card = el("div", "notif-card");
-    const copy = el("div");
-    copy.append(el("strong", "", `${n.app} · ${n.time}`), el("span", "", n.title));
-    const dis = el("button", "deny-link", "Dismiss");
-    dis.type = "button";
-    dis.style.color = "var(--muted)";
-    dis.onclick = async () => {
-      applyState(await apiRequest(`/api/phone/notifications/${n.id}/dismiss`, { method: "POST" }));
+    const key = n.app || "System";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(n);
+  });
+
+  groups.forEach((groupItems, appName) => {
+    const card = el("div", "notif-group-card");
+    const isExpanded = expandedNotifGroups.has(appName) || groupItems.length === 1;
+    const head = el("button", "notif-group-head");
+    head.type = "button";
+    head.append(
+      el("strong", "", `${appName} (${groupItems.length})`),
+      el("small", "", isExpanded ? "Hide" : "Expand")
+    );
+    head.onclick = () => {
+      if (expandedNotifGroups.has(appName)) expandedNotifGroups.delete(appName);
+      else expandedNotifGroups.add(appName);
+      renderShade();
     };
-    card.append(copy, dis);
+    card.appendChild(head);
+
+    if (isExpanded) {
+      const bodyWrap = el("div", "notif-group-body");
+      groupItems.forEach((n) => {
+        const row = el("div", "notif-item-row");
+        const top = el("div", "notif-item-top");
+        const copy = el("span", "", `${n.title} · ${n.time}`);
+        const dis = el("button", "deny-link", "Dismiss");
+        dis.type = "button";
+        dis.style.color = "var(--muted)";
+        dis.onclick = async () => {
+          card.classList.add("sweeping");
+          setTimeout(async () => {
+            applyState(await apiRequest(`/api/phone/notifications/${encodeURIComponent(n.id)}/dismiss`, { method: "POST" }));
+          }, 150);
+        };
+        top.append(copy, dis);
+        row.appendChild(top);
+
+        if (appName === "Messages" || appName === "Mail") {
+          const replyRow = el("div", "notif-reply-row");
+          const inp = el("input", "");
+          inp.type = "text";
+          inp.placeholder = "Quick encrypted reply...";
+          const sendBtn = el("button", "btn btn-primary btn-compact", "Reply");
+          sendBtn.type = "button";
+          sendBtn.onclick = async () => {
+            const text = inp.value.trim();
+            if (!text) return;
+            triggerHaptic(8);
+            applyState(
+              await apiRequest(`/api/phone/notifications/${encodeURIComponent(n.id)}/reply`, {
+                method: "POST",
+                body: JSON.stringify({ text }),
+              })
+            );
+          };
+          replyRow.append(inp, sendBtn);
+          row.appendChild(replyRow);
+        }
+        bodyWrap.appendChild(row);
+      });
+      card.appendChild(bodyWrap);
+    }
     notifs.appendChild(card);
   });
 }
@@ -851,28 +1045,61 @@ function renderFinderResults() {
 
 function renderRecents() {
   const list = document.getElementById("recentsList");
+  const ramEl = document.getElementById("recentsRamReadout");
+  if (ramEl && osState) {
+    ramEl.textContent = `${recentApps.length} active · ${osState.memQuarantine} quarantined slots`;
+  }
   clearNode(list);
   if (!recentApps.length) {
-    list.appendChild(el("p", "muted-note", "No apps running in memory."));
+    const empty = el("p", "muted-note", "No apps running in memory.");
+    empty.style.margin = "auto";
+    list.appendChild(empty);
     return;
   }
   recentApps.forEach((id) => {
-    const card = el("div", "recent-card");
-    const openBtn = el("button", "recent-open");
-    openBtn.type = "button";
+    const card = el("div", "recent-deck-card");
+    const head = el("div", "recent-card-head");
     const meta = getAllSearchableApps().find((a) => a.id === id) || { id, label: getAppDisplayLabel(id) };
-    openBtn.append(buildAppIconBox(meta), el("span", "", getAppDisplayLabel(id)));
+    const titleWrap = el("div", "recent-open");
+    titleWrap.append(buildAppIconBox(meta), el("span", "", getAppDisplayLabel(id)));
+    const lockBtn = el("button", "deny-link", prefs.lockedApps.includes(id) ? "Locked" : "Lock");
+    lockBtn.type = "button";
+    lockBtn.onclick = () => {
+      const exists = prefs.lockedApps.includes(id);
+      prefs.lockedApps = exists ? prefs.lockedApps.filter((x) => x !== id) : [...prefs.lockedApps, id];
+      savePrefs();
+      renderRecents();
+    };
+    head.append(titleWrap, lockBtn);
+
+    const preview = el("div", "recent-card-preview");
+    preview.append(
+      el("strong", "", getAppDisplayLabel(id)),
+      el("small", "muted-note", id.startsWith("android:") ? "Sandboxed Android Runtime" : "Isolated Callidus Process")
+    );
+    preview.onclick = () => {
+      document.getElementById("recentsOverlay").classList.add("hidden");
+      openApp(id);
+    };
+
+    const actions = el("div", "recent-card-actions");
+    const openBtn = el("button", "btn btn-primary btn-compact", "Resume");
+    openBtn.type = "button";
     openBtn.onclick = () => {
       document.getElementById("recentsOverlay").classList.add("hidden");
       openApp(id);
     };
-    const closeBtn = el("button", "deny-link", "Close");
+    const closeBtn = el("button", "btn btn-secondary btn-compact", "Close");
     closeBtn.type = "button";
     closeBtn.onclick = () => {
-      recentApps = recentApps.filter((x) => x !== id);
-      renderRecents();
+      card.classList.add("scrubbing");
+      setTimeout(() => {
+        recentApps = recentApps.filter((x) => x !== id);
+        renderRecents();
+      }, 200);
     };
-    card.append(openBtn, closeBtn);
+    actions.append(openBtn, closeBtn);
+    card.append(head, preview, actions);
     list.appendChild(card);
   });
 }
@@ -1079,47 +1306,73 @@ function renderSettingsApp(body, titleEl, metaEl) {
 
   if (settingsView === "main") {
     titleEl.textContent = "Settings";
+    const search = el("input", "text-input");
+    search.type = "search";
+    search.placeholder = "Search settings (kernel, permissions, wallpaper...)";
+    search.value = settingsQuery;
     const menuBlock = el("div", "section-block");
+
     const items = [
-      ["Display & Wallpaper", "Theme, clock style, grid, nav bar, speed", "display", "weather"],
-      ["Lock Screen & Security", "Amnesic RAM, metadata strip, dead-man", "security", "vault"],
-      ["Privacy & App Lock", "Lock/hide apps & global sensor shield", "applock", "shield"],
-      ["Play Store & APK", "Sandboxed GMS & APK sideloading", "play", "playstore"],
-      ["Connections & RF", "Baseband firewall & mixnet routing", "connections", "radios"],
-      ["Device Care", "RAM quarantine, slot health & audit", "care", "memory"],
-      ["Linux Kernel Config", "CPU governor, LSM hooks & sysctl flags", "kernel", "terminal"],
+      ["Display & Wallpaper", "Theme, dark dim, icon scale, clock, nav", "display", "weather"],
+      ["Sound & Vibration", "Media, ring, haptic feedback, DND", "sound", "music"],
+      ["Battery & Saver", "Battery Saver, background rest, usage", "battery", "memory"],
+      ["Storage & Memory", "Internal storage, RAM scrubbing, cache", "storage", "vault"],
+      ["Network & Internet", "Wi-Fi, mobile data, OHTTP DNS, hotspot", "connections", "radios"],
+      ["Connected Devices", "Bluetooth, USB accessory pairing", "connections", "settings"],
+      ["Apps & Notifications", "Installed apps, permission audit, quick reply", "applock", "permissions"],
+      ["Lock Screen & Security", "Amnesic RAM, PIN, metadata strip, dead-man", "security", "vault"],
+      ["Privacy & Permissions", "Camera, mic, location permission manager", "applock", "shield"],
+      ["Play Store & APK", "Sandboxed GMS & APK sideloading audit", "play", "playstore"],
+      ["Accessibility", "Text scaling, high contrast, haptic touch", "accessibility", "settings"],
+      ["Linux Kernel Config", "CPU freq graph, governor, LSM & sysctl", "kernel", "terminal"],
+      ["System & Developer", "Language, date/time, backup, reset options", "system", "settings"],
       ["About Callidus OS", "Attestation digest & 3D boot reveal", "about", "settings"],
     ];
 
-    items.forEach(([label, sub, view, iconKey]) => {
-      const row = el("button", "row");
-      row.type = "button";
-      row.style.width = "100%";
-      row.style.textAlign = "left";
-      const left = el("div", "row-label");
-      left.style.flexDirection = "row";
-      left.style.alignItems = "center";
-      left.style.gap = "10px";
-      const mini = el("span", "icon-box");
-      mini.dataset.app = iconKey;
-      mini.style.width = "32px";
-      mini.style.height = "32px";
-      mini.style.borderRadius = "11px";
-      mini.style.flexShrink = "0";
-      mini.innerHTML = ICONS[iconKey] || "";
-      const txt = el("div", "row-label");
-      txt.append(el("span", "", label), el("small", "", sub));
-      left.append(mini, txt);
-      const chev = el("span", "muted-note", "›");
-      chev.style.fontSize = "16px";
-      row.append(left, chev);
-      row.onclick = () => {
-        settingsView = view;
-        openApp("settings", true);
-      };
-      menuBlock.appendChild(row);
-    });
-    body.appendChild(menuBlock);
+    const renderMenuItems = () => {
+      clearNode(menuBlock);
+      const q = settingsQuery.trim().toLowerCase();
+      const filtered = items.filter(([l, s]) => !q || l.toLowerCase().includes(q) || s.toLowerCase().includes(q));
+      if (!filtered.length) {
+        menuBlock.appendChild(el("p", "muted-note", "No matching settings."));
+        return;
+      }
+      filtered.forEach(([label, sub, view, iconKey]) => {
+        const row = el("button", "row");
+        row.type = "button";
+        row.style.width = "100%";
+        row.style.textAlign = "left";
+        const left = el("div", "row-label");
+        left.style.flexDirection = "row";
+        left.style.alignItems = "center";
+        left.style.gap = "10px";
+        const mini = el("span", "icon-box");
+        mini.dataset.app = iconKey;
+        mini.style.width = "32px";
+        mini.style.height = "32px";
+        mini.style.borderRadius = "11px";
+        mini.style.flexShrink = "0";
+        mini.innerHTML = ICONS[iconKey] || "";
+        const txt = el("div", "row-label");
+        txt.append(el("span", "", label), el("small", "", sub));
+        left.append(mini, txt);
+        const chev = el("span", "muted-note", "›");
+        chev.style.fontSize = "16px";
+        row.append(left, chev);
+        row.onclick = () => {
+          settingsView = view;
+          openApp("settings", true);
+        };
+        menuBlock.appendChild(row);
+      });
+    };
+
+    search.oninput = (e) => {
+      settingsQuery = e.target.value;
+      renderMenuItems();
+    };
+    renderMenuItems();
+    body.append(search, menuBlock);
     return;
   }
 
@@ -1207,6 +1460,45 @@ function renderSettingsApp(body, titleEl, metaEl) {
     };
     navRow.append(nLabel, nSel);
     block.appendChild(navRow);
+
+    // Continuous Icon Scaling & Independent Dark Wallpaper Dim
+    const scaleRow = el("div", "cpu-control-row");
+    scaleRow.style.padding = "10px 0";
+    const scaleLbl = el("div", "slider-label-row");
+    const scaleVal = el("span", "mono tabular", `${Math.round((prefs.iconScale ?? 1) * 100)}%`);
+    scaleLbl.append(el("small", "", "App Icon Scale"), scaleVal);
+    const scaleInput = el("input", "");
+    scaleInput.type = "range";
+    scaleInput.min = "85";
+    scaleInput.max = "112";
+    scaleInput.value = String(Math.round((prefs.iconScale ?? 1) * 100));
+    scaleInput.oninput = (e) => {
+      prefs.iconScale = Number(e.target.value) / 100;
+      scaleVal.textContent = `${e.target.value}%`;
+      savePrefs();
+      applyUiPrefs();
+    };
+    scaleRow.append(scaleLbl, scaleInput);
+    block.appendChild(scaleRow);
+
+    const dimRow = el("div", "cpu-control-row");
+    dimRow.style.padding = "6px 0 4px";
+    const dimLbl = el("div", "slider-label-row");
+    const dimVal = el("span", "mono tabular", `${Math.round((prefs.wallpaperDim ?? 0.12) * 100)}%`);
+    dimLbl.append(el("small", "", "Dark Mode Wallpaper Dim"), dimVal);
+    const dimInput = el("input", "");
+    dimInput.type = "range";
+    dimInput.min = "0";
+    dimInput.max = "55";
+    dimInput.value = String(Math.round((prefs.wallpaperDim ?? 0.12) * 100));
+    dimInput.oninput = (e) => {
+      prefs.wallpaperDim = Number(e.target.value) / 100;
+      dimVal.textContent = `${e.target.value}%`;
+      savePrefs();
+      applyUiPrefs();
+    };
+    dimRow.append(dimLbl, dimInput);
+    block.appendChild(dimRow);
 
     body.appendChild(block);
     return;
@@ -1432,6 +1724,153 @@ function renderSettingsApp(body, titleEl, metaEl) {
     return;
   }
 
+  if (settingsView === "sound") {
+    titleEl.textContent = "Sound & Vibration";
+    const block = el("div", "section-block");
+    block.appendChild(el("div", "kv-line", "Media Volume: 70%"));
+    block.appendChild(el("div", "kv-line", "Ring & Notification Volume: 80%"));
+    block.appendChild(
+      makeToggleRow(
+        "Do Not Disturb",
+        "Silence calls and notifications except starred contacts",
+        false,
+        "Active",
+        "Off",
+        true,
+        () => {
+          triggerHaptic(8);
+          openApp("settings", true);
+        }
+      )
+    );
+    block.appendChild(
+      makeToggleRow(
+        "Haptic Touch Intensity",
+        "Linear motor feedback on taps and gestures",
+        true,
+        "Crisp",
+        "Off",
+        true,
+        () => {
+          triggerHaptic(12);
+          openApp("settings", true);
+        }
+      )
+    );
+    body.appendChild(block);
+    return;
+  }
+
+  if (settingsView === "battery") {
+    titleEl.textContent = "Battery & Saver";
+    const block = el("div", "section-block");
+    const qt = osState.phone?.quickToggles || {};
+    block.appendChild(el("div", "kv-line", "Battery Level: 98% · Estimated 34h remaining"));
+    block.appendChild(el("div", "kv-line", "Power Profile: Balanced (schedutil)"));
+    block.appendChild(
+      makeToggleRow(
+        "Battery Saver Mode",
+        "Restricts background processes & pauses mixnet chaff",
+        Boolean(qt.batterySaver),
+        "On",
+        "Off",
+        false,
+        async () => {
+          applyState(await apiRequest("/api/phone/quick", { method: "POST", body: JSON.stringify({ batterySaver: !qt.batterySaver }) }));
+          openApp("settings", true);
+        }
+      )
+    );
+    block.appendChild(
+      makeToggleRow(
+        "Adaptive Battery",
+        "Optimize power for frequently used background workers",
+        true,
+        "Active",
+        "Off",
+        true,
+        () => openApp("settings", true)
+      )
+    );
+    body.appendChild(block);
+    return;
+  }
+
+  if (settingsView === "storage") {
+    titleEl.textContent = "Storage & Memory";
+    const block = el("div", "section-block");
+    block.appendChild(el("div", "kv-line", "Internal Storage: 32.4 GB used of 128 GB (25%)"));
+    block.appendChild(el("div", "kv-line", "System & AOSP partitions: 14.8 GB"));
+    block.appendChild(el("div", "kv-line", `Volatile RAM Quarantine: ${osState.memQuarantine} zeroed slots`));
+    const scrubBtn = el("button", "btn btn-primary btn-block", "Scrub RAM & Clear Volatile Cache");
+    scrubBtn.type = "button";
+    scrubBtn.style.marginTop = "10px";
+    scrubBtn.onclick = async () => {
+      applyState(await apiRequest("/api/mem/scrub", { method: "POST" }));
+      openApp("settings", true);
+    };
+    block.appendChild(scrubBtn);
+    body.appendChild(block);
+    return;
+  }
+
+  if (settingsView === "accessibility") {
+    titleEl.textContent = "Accessibility";
+    const block = el("div", "section-block");
+    const scaleRow = el("div", "cpu-control-row");
+    scaleRow.style.padding = "10px 0";
+    const scaleLbl = el("div", "slider-label-row");
+    const scaleVal = el("span", "mono tabular", `${Math.round((prefs.iconScale ?? 1) * 100)}%`);
+    scaleLbl.append(el("small", "", "App & Display Scale"), scaleVal);
+    const scaleInput = el("input", "");
+    scaleInput.type = "range";
+    scaleInput.min = "85";
+    scaleInput.max = "115";
+    scaleInput.value = String(Math.round((prefs.iconScale ?? 1) * 100));
+    scaleInput.oninput = (e) => {
+      prefs.iconScale = Number(e.target.value) / 100;
+      scaleVal.textContent = `${e.target.value}%`;
+      savePrefs();
+      applyUiPrefs();
+    };
+    scaleRow.append(scaleLbl, scaleInput);
+    block.appendChild(scaleRow);
+
+    block.appendChild(
+      makeToggleRow("High Contrast Text", "Enhanced typography weight for legibility", false, "On", "Off", false, () => openApp("settings", true))
+    );
+    block.appendChild(
+      makeToggleRow("Touch Feedback Haptics", "Tactile vibration on system buttons", true, "On", "Off", true, () => openApp("settings", true))
+    );
+    body.appendChild(block);
+    return;
+  }
+
+  if (settingsView === "system") {
+    titleEl.textContent = "System & Developer";
+    const block = el("div", "section-block");
+    block.appendChild(el("div", "kv-line", "Language & Region: English (United States)"));
+    block.appendChild(el("div", "kv-line", "Date & Time: Automatic (UTC+00:00)"));
+    block.appendChild(el("div", "kv-line", `AOSP Build Target: Callidus OS v${osState.version} (ARM64)`));
+
+    const vaultBtn = el("button", "btn btn-secondary btn-block", "Verify Encrypted Vault Seed Backup");
+    vaultBtn.type = "button";
+    vaultBtn.style.marginTop = "10px";
+    vaultBtn.onclick = () => openApp("vault");
+    block.appendChild(vaultBtn);
+
+    const wipeBtn = el("button", "btn btn-danger btn-block", "Reset & Trigger Duress Decoy Wipe");
+    wipeBtn.type = "button";
+    wipeBtn.style.marginTop = "8px";
+    wipeBtn.onclick = async () => {
+      applyState(await apiRequest("/api/lock", { method: "POST" }));
+      showScreen("lockScreen");
+    };
+    block.appendChild(wipeBtn);
+    body.appendChild(block);
+    return;
+  }
+
   if (settingsView === "kernel") {
     titleEl.textContent = "Linux Kernel";
     const kc = osState.kernelConfig;
@@ -1439,6 +1878,174 @@ function renderSettingsApp(body, titleEl, metaEl) {
       body.appendChild(el("p", "muted-note", "Kernel configuration unavailable."));
       return;
     }
+
+    // 0. Interactive CPU Frequency Scaling Graph & Thermal Throttle Visualizer
+    const vizBlock = el("div", "section-block cpu-viz-card");
+    vizBlock.appendChild(el("div", "section-title", "CPU Frequency & Thermal Throttle"));
+    const kpiStrip = el("div", "cpu-kpi-strip");
+    const freqKpi = el("strong", "mono tabular", "1.68 GHz");
+    const tempKpi = el("strong", "mono tabular", "46°C");
+    const stateKpi = el("strong", "cool", "Nominal");
+    const mkCell = (strongEl, label) => {
+      const c = el("div", "cpu-kpi-cell");
+      c.append(strongEl, el("small", "", label));
+      return c;
+    };
+    kpiStrip.append(mkCell(freqKpi, "Prime Clock"), mkCell(tempKpi, "SoC Temp"), mkCell(stateKpi, "Thermal"));
+    vizBlock.appendChild(kpiStrip);
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const graph = document.createElementNS(svgNS, "svg");
+    graph.setAttribute("viewBox", "0 0 320 120");
+    graph.setAttribute("class", "cpu-graph-svg");
+    vizBlock.appendChild(graph);
+
+    const thermalTrack = el("div", "thermal-bar-track");
+    const thermalFill = el("div", "thermal-bar-fill");
+    const limitMark = el("div", "thermal-limit-mark");
+    limitMark.style.left = "74%";
+    limitMark.title = "Thermal throttle threshold (74°C)";
+    thermalTrack.append(thermalFill, limitMark);
+    vizBlock.appendChild(thermalTrack);
+
+    const loadWrap = el("div", "cpu-control-row");
+    const loadHead = el("div", "slider-label-row");
+    const loadVal = el("span", "mono tabular", `${cpuWorkloadPct}%`);
+    loadHead.append(el("small", "", "Simulated Workload Load"), loadVal);
+    const loadSlider = el("input", "");
+    loadSlider.type = "range";
+    loadSlider.min = "5";
+    loadSlider.max = "100";
+    loadSlider.value = String(cpuWorkloadPct);
+    loadWrap.append(loadHead, loadSlider);
+
+    const ambWrap = el("div", "cpu-control-row");
+    const ambHead = el("div", "slider-label-row");
+    const ambVal = el("span", "mono tabular", `${cpuAmbientC}°C`);
+    ambHead.append(el("small", "", "Ambient Temperature"), ambVal);
+    const ambSlider = el("input", "");
+    ambSlider.type = "range";
+    ambSlider.min = "16";
+    ambSlider.max = "42";
+    ambSlider.value = String(cpuAmbientC);
+    ambWrap.append(ambHead, ambSlider);
+    vizBlock.append(loadWrap, ambWrap);
+
+    function computeCpuSample() {
+      const gov = kc.governor || "schedutil";
+      const saver = Boolean(osState.phone?.quickToggles?.batterySaver);
+      const maxGHz = gov === "performance" ? 3.05 : gov === "schedutil" ? 2.65 : gov === "conservative" ? 2.15 : 1.35;
+      const minGHz = gov === "performance" ? 1.8 : gov === "powersave" ? 0.55 : 0.72;
+      const saverCap = saver ? 1.55 : 3.2;
+      const loadFactor = cpuWorkloadPct / 100;
+      const rawTarget = minGHz + (maxGHz - minGHz) * (gov === "conservative" ? Math.pow(loadFactor, 1.35) : loadFactor);
+      const capped = Math.min(rawTarget, saverCap);
+      const jitter = (Math.random() - 0.5) * 0.14;
+      const estTemp = Math.round(cpuAmbientC + capped * 16.5 + loadFactor * 18);
+      const THROTTLE_C = 74;
+      const isThrottling = estTemp >= THROTTLE_C;
+      const throttleRatio = isThrottling ? Math.max(0.54, 1 - (estTemp - THROTTLE_C) * 0.025) : 1;
+      const finalGHz = Math.max(0.5, Number((capped * throttleRatio + jitter).toFixed(2)));
+      return { finalGHz, estTemp, isThrottling, saverCap: Math.min(maxGHz, saverCap) };
+    }
+
+    function drawCpuGraph() {
+      const sample = computeCpuSample();
+      cpuFreqHistory = [...cpuFreqHistory.slice(-19), sample.finalGHz];
+      freqKpi.textContent = `${sample.finalGHz.toFixed(2)} GHz`;
+      tempKpi.textContent = `${sample.estTemp}°C`;
+      tempKpi.className = `mono tabular ${sample.isThrottling ? "throttling" : sample.estTemp >= 60 ? "warm" : "cool"}`;
+      stateKpi.textContent = sample.isThrottling ? "Throttling" : sample.estTemp >= 60 ? "Warm" : "Nominal";
+      stateKpi.className = sample.isThrottling ? "throttling" : sample.estTemp >= 60 ? "warm" : "cool";
+      thermalFill.style.width = `${Math.max(10, Math.min(100, sample.estTemp))}%`;
+
+      while (graph.firstChild) graph.removeChild(graph.firstChild);
+      const maxScale = 3.2;
+      const w = 320;
+      const h = 120;
+      const pad = 12;
+
+      // Grid lines
+      [0.8, 1.6, 2.4, 3.0].forEach((ghz) => {
+        const y = h - pad - ((ghz / maxScale) * (h - pad * 2));
+        const ln = document.createElementNS(svgNS, "line");
+        ln.setAttribute("x1", "0");
+        ln.setAttribute("x2", String(w));
+        ln.setAttribute("y1", String(y));
+        ln.setAttribute("y2", String(y));
+        ln.setAttribute("stroke", "rgba(148,163,184,0.18)");
+        ln.setAttribute("stroke-dasharray", "3 4");
+        graph.appendChild(ln);
+      });
+
+      // Throttle ceiling dashed line
+      const capY = h - pad - ((sample.saverCap / maxScale) * (h - pad * 2));
+      const capLine = document.createElementNS(svgNS, "line");
+      capLine.setAttribute("x1", "0");
+      capLine.setAttribute("x2", String(w));
+      capLine.setAttribute("y1", String(capY));
+      capLine.setAttribute("y2", String(capY));
+      capLine.setAttribute("stroke", sample.isThrottling ? "#ef4444" : "#f59e0b");
+      capLine.setAttribute("stroke-width", "1.2");
+      capLine.setAttribute("stroke-dasharray", "5 4");
+      graph.appendChild(capLine);
+
+      // Prime frequency curve + gradient area
+      const pts = cpuFreqHistory.map((v, i) => {
+        const x = (i / Math.max(1, cpuFreqHistory.length - 1)) * (w - pad * 2) + pad;
+        const y = h - pad - ((Math.min(maxScale, v) / maxScale) * (h - pad * 2));
+        return [x, y];
+      });
+      const polyPts = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+      const areaPath = document.createElementNS(svgNS, "path");
+      areaPath.setAttribute("d", `M${pts[0][0]},${h - pad} L${pts.map(([x, y]) => `${x},${y}`).join(" L")} L${pts[pts.length - 1][0]},${h - pad} Z`);
+      areaPath.setAttribute("fill", sample.isThrottling ? "rgba(239,68,68,0.2)" : "rgba(59,130,255,0.2)");
+      graph.appendChild(areaPath);
+
+      const line = document.createElementNS(svgNS, "polyline");
+      line.setAttribute("fill", "none");
+      line.setAttribute("stroke", sample.isThrottling ? "#ef4444" : "#3b82ff");
+      line.setAttribute("stroke-width", "2.4");
+      line.setAttribute("stroke-linejoin", "round");
+      line.setAttribute("points", polyPts);
+      graph.appendChild(line);
+
+      // Efficiency core curve (scaled ~0.58x)
+      const effPts = cpuFreqHistory.map((v, i) => {
+        const x = (i / Math.max(1, cpuFreqHistory.length - 1)) * (w - pad * 2) + pad;
+        const y = h - pad - ((Math.min(maxScale, v * 0.58) / maxScale) * (h - pad * 2));
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      const effLine = document.createElementNS(svgNS, "polyline");
+      effLine.setAttribute("fill", "none");
+      effLine.setAttribute("stroke", "#10b981");
+      effLine.setAttribute("stroke-width", "1.6");
+      effLine.setAttribute("points", effPts);
+      graph.appendChild(effLine);
+    }
+
+    loadSlider.oninput = (e) => {
+      cpuWorkloadPct = Number(e.target.value);
+      loadVal.textContent = `${cpuWorkloadPct}%`;
+      drawCpuGraph();
+    };
+    ambSlider.oninput = (e) => {
+      cpuAmbientC = Number(e.target.value);
+      ambVal.textContent = `${cpuAmbientC}°C`;
+      drawCpuGraph();
+    };
+
+    drawCpuGraph();
+    if (cpuVizTimer) clearInterval(cpuVizTimer);
+    cpuVizTimer = setInterval(() => {
+      if (activeAppId === "settings" && settingsView === "kernel") {
+        drawCpuGraph();
+      } else {
+        clearInterval(cpuVizTimer);
+        cpuVizTimer = null;
+      }
+    }, 1100);
+    body.appendChild(vizBlock);
 
     // 1. CPU Governor Profile
     const govBlock = el("div", "section-block");
@@ -1798,14 +2405,27 @@ function openApp(appId, bypassLock = false) {
     return;
   }
 
+  const wasInApp = document.getElementById("appScreen")?.classList.contains("active");
+  const frameEl = document.getElementById("phoneFrame");
+  const srcIcon =
+    !wasInApp && typeof window.callidusHeroMorph === "function"
+      ? document.querySelector(`.app-icon[data-app="${appId}"], .dock-btn[data-app="${appId}"], .edge-app-tile[data-app="${appId}"]`)
+      : null;
+
   document.getElementById("shadeOverlay").classList.add("hidden");
   document.getElementById("recentsOverlay").classList.add("hidden");
   document.getElementById("drawerOverlay").classList.add("hidden");
   document.getElementById("finderOverlay").classList.add("hidden");
-  document.getElementById("edgePanel").classList.add("hidden");
+  document.getElementById("nowBarExpandSheet")?.classList.add("hidden");
+
+  if (srcIcon && frameEl) {
+    window.callidusHeroMorph(srcIcon, frameEl);
+  }
+  closeEdgePanel();
 
   activeAppId = appId;
   recentApps = [appId, ...recentApps.filter((x) => x !== appId)].slice(0, 8);
+  recentScrubIndex = 0;
   const titleEl = document.getElementById("appTitle");
   const metaEl = document.getElementById("appMetaTag");
   const body = document.getElementById("appBody");
@@ -2470,7 +3090,7 @@ document.getElementById("homeBar").onclick = () => {
   document.getElementById("recentsOverlay").classList.add("hidden");
   document.getElementById("drawerOverlay").classList.add("hidden");
   document.getElementById("finderOverlay").classList.add("hidden");
-  document.getElementById("edgePanel").classList.add("hidden");
+  closeEdgePanel();
   if (document.getElementById("lockScreen").classList.contains("active")) return;
   showScreen("homeScreen");
 };
@@ -2537,15 +3157,41 @@ document.getElementById("drawerSearchInput").addEventListener("input", (e) => {
   });
 })();
 
-// Edge Panel
-document.getElementById("edgeHandle").onclick = () => {
+// Edge Panel (Spring-Physics & Fluid Blur Controller)
+function closeEdgePanel() {
+  if (window.callidusEdgePanel) {
+    if (window.callidusEdgePanel.isOpen()) window.callidusEdgePanel.close(-1.6);
+    return;
+  }
+  const panel = document.getElementById("edgePanel");
+  const scrim = document.getElementById("edgeScrim");
+  panel?.classList.remove("open");
+  panel?.classList.add("hidden");
+  scrim?.classList.remove("open");
+  scrim?.classList.add("hidden");
+}
+
+function toggleEdgePanel() {
+  if (window.callidusEdgePanel) {
+    const willOpen = !window.callidusEdgePanel.isOpen();
+    triggerHaptic(willOpen ? 10 : 6);
+    window.callidusEdgePanel.toggle();
+    return;
+  }
   const panel = document.getElementById("edgePanel");
   const open = panel.classList.contains("hidden");
-  panel.classList.toggle("hidden", !open);
   if (open) renderEdgePanel();
+  panel.classList.toggle("hidden", !open);
+  panel.classList.toggle("open", open);
+}
+
+document.getElementById("edgeHandle").onclick = () => {
+  if (window.callidusEdgePanel?.consumeHandleClickSuppress?.()) return;
+  toggleEdgePanel();
 };
 document.getElementById("closeEdgeBtn").onclick = () => {
-  document.getElementById("edgePanel").classList.add("hidden");
+  triggerHaptic(6);
+  closeEdgePanel();
 };
 
 // Split Notifications & Quick Panel
@@ -2556,7 +3202,7 @@ function toggleShade(forceOpen, tab) {
   document.getElementById("recentsOverlay").classList.add("hidden");
   document.getElementById("drawerOverlay").classList.add("hidden");
   document.getElementById("finderOverlay").classList.add("hidden");
-  document.getElementById("edgePanel").classList.add("hidden");
+  closeEdgePanel();
   shade.classList.toggle("hidden", !shouldOpen);
   if (shouldOpen) renderShade();
 }
@@ -2589,16 +3235,37 @@ document.getElementById("shadeBatteryBtn").onclick = async () => {
 };
 
 document.getElementById("clearNotifsBtn").onclick = async () => {
+  const cards = document.querySelectorAll("#notifsList .notif-group-card");
+  if (cards.length) {
+    triggerHaptic(10);
+    cards.forEach((c) => c.classList.add("sweeping"));
+    await new Promise((r) => setTimeout(r, 180));
+  }
   applyState(await apiRequest("/api/phone/notifications/clear", { method: "POST" }));
 };
+function bindSliderGlow(sliderId, cardId) {
+  const slider = document.getElementById(sliderId);
+  const card = document.getElementById(cardId);
+  if (!slider || !card) return;
+  const on = () => card.classList.add("glowing");
+  const off = () => card.classList.remove("glowing");
+  slider.addEventListener("pointerdown", on);
+  slider.addEventListener("pointerup", off);
+  slider.addEventListener("pointercancel", off);
+  slider.addEventListener("change", off);
+}
+bindSliderGlow("brightnessSlider", "brightnessCard");
+bindSliderGlow("volumeSlider", "volumeCard");
 document.getElementById("brightnessSlider").oninput = async (e) => {
   const brightness = Number(e.target.value);
+  document.getElementById("brightnessCard")?.classList.add("glowing");
   document.getElementById("brightnessVal").textContent = `${brightness}%`;
   document.getElementById("brightnessOverlay").style.opacity = String((100 - brightness) * 0.0065);
   await apiRequest("/api/phone/quick", { method: "POST", body: JSON.stringify({ brightness }) });
 };
 document.getElementById("volumeSlider").oninput = async (e) => {
   const volume = Number(e.target.value);
+  document.getElementById("volumeCard")?.classList.add("glowing");
   document.getElementById("volumeVal").textContent = `${volume}%`;
   await apiRequest("/api/phone/quick", { method: "POST", body: JSON.stringify({ volume }) });
 };
@@ -2617,7 +3284,14 @@ document.getElementById("closeRecentsBtn").onclick = () => {
   document.getElementById("recentsOverlay").classList.add("hidden");
 };
 document.getElementById("recentsCloseAllBtn").onclick = async () => {
+  const cards = document.querySelectorAll("#recentsList .recent-deck-card");
+  if (cards.length) {
+    triggerHaptic(12);
+    cards.forEach((c) => c.classList.add("scrubbing"));
+    await new Promise((r) => setTimeout(r, 210));
+  }
   recentApps = [];
+  recentScrubIndex = 0;
   applyState(await apiRequest("/api/mem/scrub", { method: "POST" }));
   renderRecents();
   document.getElementById("recentsOverlay").classList.add("hidden");
@@ -2626,21 +3300,42 @@ document.getElementById("recentsCloseAllBtn").onclick = async () => {
   }
 };
 
-// App Lock Modal
+// App Lock Modal (Parity with Lock Screen: 2468 Unlock / 9110 Duress Decoy)
 document.getElementById("appLockCancelBtn").onclick = () => {
   pendingUnlockAppId = null;
   document.getElementById("appLockOverlay").classList.add("hidden");
 };
-document.getElementById("appLockPinSubmit").onclick = () => {
-  const val = document.getElementById("appLockPinInput").value.trim();
-  if (val === "2468") {
+document.getElementById("appLockPinSubmit").onclick = async () => {
+  const input = document.getElementById("appLockPinInput");
+  const errEl = document.getElementById("appLockError");
+  const submitBtn = document.getElementById("appLockPinSubmit");
+  const val = input.value.trim();
+  submitBtn.disabled = true;
+  try {
+    const res = await apiRequest("/api/auth/unlock", {
+      method: "POST",
+      body: JSON.stringify({ pin: val }),
+    });
+    errEl.classList.add("hidden");
+    triggerHaptic([12, 20, 14]);
     const id = pendingUnlockAppId;
     pendingUnlockAppId = null;
+    applyState(res.status);
+    await new Promise((r) => setTimeout(r, 180));
     document.getElementById("appLockOverlay").classList.add("hidden");
-    if (id) openApp(id, true);
-  } else {
-    triggerHaptic([24, 24, 24]);
-    document.getElementById("appLockError").classList.remove("hidden");
+    if (res.status?.persona === "decoy" || val === "9110") {
+      showScreen("homeScreen");
+    } else if (id) {
+      openApp(id, true);
+    }
+  } catch {
+    triggerHaptic([28, 30, 28]);
+    pulseFeedback(document.querySelector("#appLockOverlay .applock-sheet"), "haptic-err");
+    errEl.classList.remove("hidden");
+    errEl.textContent = "Invalid PIN · Try 2468 (Unlock) or 9110 (Duress)";
+    input.value = "";
+  } finally {
+    submitBtn.disabled = false;
   }
 };
 document.getElementById("appLockBioBtn").onclick = (e) => {
@@ -2656,9 +3351,23 @@ document.getElementById("appLockBioBtn").onclick = (e) => {
 
 // Now Bar & Lock Screen Corner Shortcuts
 document.getElementById("nowBarMainBtn").onclick = () => {
-  nowBarMode = (nowBarMode + 1) % 3;
-  updateNowBar();
+  triggerHaptic(8);
+  const sheet = document.getElementById("nowBarExpandSheet");
+  if (!sheet) {
+    nowBarMode = (nowBarMode + 1) % 3;
+    updateNowBar();
+    return;
+  }
+  const willOpen = sheet.classList.contains("hidden");
+  sheet.classList.toggle("hidden", !willOpen);
+  if (willOpen) renderNowBarExpandSheet();
 };
+const nowBarExpandCloseBtn = document.getElementById("nowBarExpandCloseBtn");
+if (nowBarExpandCloseBtn) {
+  nowBarExpandCloseBtn.onclick = () => {
+    document.getElementById("nowBarExpandSheet")?.classList.add("hidden");
+  };
+}
 document.getElementById("nowBarActionBtn").onclick = () => {
   if (nowBarMode === 1 && typeof window.controlCallidusMedia === "function") {
     window.controlCallidusMedia("toggle");
@@ -2930,6 +3639,45 @@ function tryStartBoot() {
       }
     }, 350);
   }
+}
+
+if (typeof window.initCallidusGestures === "function") {
+  window.initCallidusGestures({
+    onBeforeEdgeOpen: () => renderEdgePanel(),
+    openShade: (tab) => toggleShade(true, tab),
+    switchShadeTab: (tab) => {
+      shadeTab = tab;
+      renderShade();
+    },
+    openRecents: () => {
+      document.getElementById("shadeOverlay").classList.add("hidden");
+      document.getElementById("drawerOverlay").classList.add("hidden");
+      document.getElementById("finderOverlay").classList.add("hidden");
+      closeEdgePanel();
+      document.getElementById("nowBarExpandSheet")?.classList.add("hidden");
+      const rec = document.getElementById("recentsOverlay");
+      rec.classList.remove("hidden");
+      renderRecents();
+    },
+    goHome: () => {
+      document.getElementById("shadeOverlay").classList.add("hidden");
+      document.getElementById("recentsOverlay").classList.add("hidden");
+      document.getElementById("drawerOverlay").classList.add("hidden");
+      document.getElementById("finderOverlay").classList.add("hidden");
+      closeEdgePanel();
+      document.getElementById("nowBarExpandSheet")?.classList.add("hidden");
+      if (!document.getElementById("lockScreen").classList.contains("active")) {
+        showScreen("homeScreen");
+      }
+    },
+    scrubRecent: (dir) => {
+      if (!recentApps.length) return;
+      recentScrubIndex = (recentScrubIndex + dir + recentApps.length) % recentApps.length;
+      const targetId = recentApps[recentScrubIndex];
+      if (targetId) openApp(targetId, false);
+    },
+    haptic: (pattern) => triggerHaptic(pattern),
+  });
 }
 
 window.addEventListener("load", tryStartBoot);

@@ -207,9 +207,10 @@
         <div id="appBody" class="app-body"></div>
       </section>
 
-      <!-- One UI 9 Edge Panel Handle & Frosted Drawer -->
-      <button type="button" class="edge-handle" id="edgeHandle" aria-label="Open Edge Panel" title="Edge Panel"></button>
-      <aside id="edgePanel" class="edge-panel hidden" aria-label="One UI 9 Edge Panel">
+      <!-- One UI 9 Edge Panel Handle, Fluid Blur Scrim & Spring Drawer -->
+      <button type="button" class="edge-handle" id="edgeHandle" aria-label="Open Edge Panel" aria-expanded="false" aria-controls="edgePanel" title="Edge Panel"></button>
+      <div id="edgeScrim" class="edge-scrim hidden" aria-hidden="true"></div>
+      <aside id="edgePanel" class="edge-panel hidden" aria-label="One UI 9 Edge Panel" aria-hidden="true">
         <div class="edge-panel-head">
           <strong>Edge Panel</strong>
           <button type="button" class="edge-close-btn" id="closeEdgeBtn" aria-label="Close Edge Panel">Close</button>
@@ -324,15 +325,37 @@
         </div>
       </section>
 
-      <!-- One UI 9 Recents App Switcher -->
-      <section id="recentsOverlay" class="shade-overlay hidden" aria-label="Recent Apps">
+      <!-- One UI 9 Recents App Switcher (Horizontal Perspective Deck) -->
+      <section id="recentsOverlay" class="shade-overlay recents-overlay hidden" aria-label="Recent Apps">
         <div class="shade-head">
-          <strong>Recent Apps</strong>
+          <div>
+            <strong>Recent Apps</strong>
+            <div class="muted-note mono tabular" id="recentsRamReadout">RAM active</div>
+          </div>
           <button type="button" class="shade-icon-btn" id="closeRecentsBtn">Done</button>
         </div>
-        <div class="recents-list" id="recentsList"></div>
+        <div class="recents-deck-wrap">
+          <div class="recents-list recents-deck" id="recentsList"></div>
+        </div>
         <button type="button" class="btn btn-danger btn-block recents-close-all" id="recentsCloseAllBtn">Close All &amp; Scrub RAM</button>
       </section>
+
+      <!-- Predictive Edge-Back Directional Puck -->
+      <div class="edge-back-puck hidden" id="edgeBackPuck" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </div>
+
+      <!-- Expanded Now Bar Live Activity Sheet -->
+      <section id="nowBarExpandSheet" class="nowbar-expand-sheet hidden" aria-label="Expanded Now Bar">
+        <div class="nowbar-expand-head">
+          <strong id="nowBarExpandTitle">Shield Active</strong>
+          <button type="button" class="shade-icon-btn" id="nowBarExpandCloseBtn">Done</button>
+        </div>
+        <div class="nowbar-expand-body" id="nowBarExpandBody"></div>
+      </section>
+
+      <!-- Shared-Element Hero Morph Layer -->
+      <div class="hero-morph-layer hidden" id="heroMorphLayer" aria-hidden="true"></div>
 
       <!-- One UI Navigation Bar (Gesture Pill or 3-Button toggleable in Settings) -->
       <nav class="gesture-bar" id="gestureBar" aria-label="System navigation">
@@ -346,6 +369,7 @@
   <script src="icons.js"></script>
   <script type="module" src="boot3d.js"></script>
   <script src="phone-apps.js"></script>
+  <script src="gestures.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

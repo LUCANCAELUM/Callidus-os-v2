@@ -736,6 +736,29 @@ export function registerPhoneRoutes(app, { os, phoneStore, sanitizeInput, buildS
     res.json(buildStatusSnapshot());
   });
 
+  app.post("/api/phone/notifications/:id/reply", (req, res) => {
+    const d = phoneStore.data();
+    const target = d.notifications.find((n) => n.id === req.params.id);
+    if (!target) return res.status(404).json({ error: "Notification not found" });
+    const rawText = String(req.body?.text || "").trim().slice(0, 180);
+    if (!rawText) return res.status(400).json({ error: "Reply text is required" });
+    const text = os.scopes.autoStripMetadata ? sanitizeInput(rawText).cleaned : rawText;
+    if (d.threads?.length) {
+      const needle = String(target.title || "").toLowerCase();
+      const thread =
+        d.threads.find((t) => {
+          const first = String(t.contact || "").split(" ")[0].toLowerCase();
+          return first && needle.includes(first);
+        }) || d.threads[0];
+      thread.items.push({ id: mkId("mi"), from: "me", text, time: nowTime() });
+      thread.preview = text.slice(0, 72);
+      thread.unread = false;
+    }
+    d.notifications = d.notifications.filter((n) => n.id !== req.params.id);
+    os.lastAction = `Quick reply sent for ${target.app} (${text.length} chars)`;
+    res.json(buildStatusSnapshot());
+  });
+
   app.post("/api/phone/quick", (req, res) => {
     const d = phoneStore.data();
     const qt = d.quickToggles;
