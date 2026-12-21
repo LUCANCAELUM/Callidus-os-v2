@@ -371,6 +371,9 @@ button:active {
 /* ===================================================
    GALAXY FLAGSHIP SHELL (Flagship)
    =================================================== */
+.stage {
+  perspective: 1200px;
+}
 .phone-frame {
   width: 394px;
   height: 806px;
@@ -383,6 +386,9 @@ button:active {
   display: flex;
   flex-direction: column;
   justify-self: center;
+  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transform-style: preserve-3d;
+  transition: transform 0.12s ease-out;
 }
 
 .phone-wallpaper {
@@ -3786,6 +3792,179 @@ body.theme-light .cpu-graph-svg {
 .thermal-banner-text small {
   font-size: 10px;
   color: #fca5a5;
+}
+
+/* Packet Inspection & Firewall Logging */
+.pkt-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.pkt-kpi-cell {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px 4px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+}
+.pkt-kpi-cell strong {
+  font-size: 13px;
+  color: var(--text);
+}
+.pkt-kpi-cell small {
+  font-size: 9px;
+  color: var(--muted);
+}
+.pkt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+.pkt-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+.pkt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pkt-dir-pill {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.pkt-dir-pill.egress { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
+.pkt-dir-pill.ingress { background: rgba(52, 211, 153, 0.16); color: #34d399; }
+.pkt-route {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.pkt-details {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+.pkt-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.pkt-action-badge {
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.pkt-action-badge.passed { background: rgba(52, 211, 153, 0.15); color: #34d399; }
+.pkt-action-badge.tagged { background: rgba(168, 85, 247, 0.15); color: #c084fc; }
+.pkt-action-badge.blocked { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+
+/* Kernel dmesg Log Terminal & Panic Decoder */
+.dmesg-terminal {
+  background: #050811;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  max-height: 280px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dmesg-line {
+  display: flex;
+  gap: 6px;
+}
+.dmesg-ts { color: #64748b; flex-shrink: 0; }
+.dmesg-level-info { color: #94a3b8; }
+.dmesg-level-sec { color: #34d399; font-weight: 600; }
+.dmesg-level-warn { color: #fbbf24; }
+.dmesg-level-panic { color: #ef4444; font-weight: 700; }
+
+.panic-decoder-card {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  border-radius: 16px;
+  padding: 12px;
+  margin-top: 10px;
+}
+.panic-decoder-card h4 {
+  margin: 0 0 6px 0;
+  color: #fca5a5;
+  font-size: 13px;
+}
+.panic-reg-table {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  border-collapse: collapse;
+  margin: 6px 0;
+}
+.panic-reg-table td {
+  padding: 2px 4px;
+  border-bottom: 1px solid rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+}
+.panic-reg-table td.reg-name {
+  color: #f87171;
+  font-weight: 700;
+  width: 65px;
+}
+
+/* Password Manager */
+.pwd-entry-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pwd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pwd-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-elevated);
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+.pwd-totp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {

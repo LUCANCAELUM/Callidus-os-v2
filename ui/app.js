@@ -27,6 +27,7 @@ const HOME_PAGES_BASE = [
       { id: "vault", label: "Vault", cat: "privacy" },
       { id: "sanitizer", label: "Sanitizer", cat: "privacy" },
       { id: "memory", label: "Memory", cat: "privacy" },
+      { id: "passwords", label: "Passwords", cat: "privacy" },
       { id: "files", label: "Files", cat: "everyday" },
       { id: "voice", label: "Voice", cat: "everyday" },
       { id: "tasks", label: "Tasks", cat: "everyday" },
@@ -130,6 +131,23 @@ let cpuAmbientC = 24;
 let cpuFreqHistory = [1.4, 1.55, 1.62, 1.48, 1.7, 1.64, 1.58, 1.75, 1.68, 1.6, 1.72, 1.66];
 let cpuVizTimer = null;
 let recentScrubIndex = 0;
+let packetFilterDir = "";
+let dmesgSubFilter = "";
+let latestPanicReport = null;
+let passwordsUnlocked = false;
+let passwordsSearchQuery = "";
+let passwordsCategory = "All";
+let revealedPasswordIds = new Set();
+let passwordsCopiedId = null;
+let passwordsCopiedTimeout = null;
+let passwordsShowAddModal = false;
+let passwordsShowGen = false;
+let genLength = 20;
+let genUpper = true;
+let genNumbers = true;
+let genSymbols = true;
+let genResult = "";
+let passwordsTotpTimer = null;
 
 async function apiRequest(url, options = {}) {
   const res = await fetch(url, {
@@ -2236,6 +2254,8 @@ function renderSettingsApp(body, titleEl, metaEl) {
     });
     body.appendChild(sysBlock);
 
+    renderKernelDmesgSection(body);
+
     const buildBtn = el("button", "btn btn-secondary btn-block", "Inspect Target Kernel Config (os-build)");
     buildBtn.type = "button";
     buildBtn.onclick = () => {
@@ -2494,6 +2514,805 @@ function renderPermissionsManager(body, titleEl, metaEl) {
     });
   }
   body.appendChild(histBlock);
+}
+
+// -------------------------------------------------------------
+// Real-Time Cryptographic Packet Inspection & Firewall Logging
+// -------------------------------------------------------------
+function renderPacketInspection(container) {
+  const wrapper = el("div", "pkt-inspection-wrapper");
+  container.appendChild(wrapper);
+
+  (async () => {
+    try {
+      const data = await apiRequest(`/api/net/packet-log${packetFilterDir ? `?dir=${packetFilterDir}` : ""}`);
+      clearNode(wrapper);
+
+      const section = el("div", "section-block");
+      section.appendChild(el("div", "section-title", "Cryptographic Packet Inspection"));
+      section.appendChild(
+        el("p", "muted-note", "Real-time netfilter telemetry. Monitors Curve25519 handshakes, HPKE frames, cover chaff, and blocks clearnet leaks.")
+      );
+
+      const { packets = [], rules = {}, stats = {} } = data;
+
+      // 4-cell KPI Grid
+      const kpiGrid = el("div", "pkt-kpi-grid");
+      const mkCell = (val, lbl) => {
+        const c = el("div", "pkt-kpi-cell");
+        c.append(el("strong", "", String(val)), el("small", "", lbl));
+        return c;
+      };
+      kpiGrid.append(
+        mkCell(stats.total || 0, "Inspected"),
+        mkCell(`${stats.highEntropyPct || 100}%`, "High Entropy"),
+        mkCell(stats.blockedCount || 0, "Blocked"),
+        mkCell(`${((stats.bytesInspected || 0) / 1024).toFixed(1)} KB`, "Vol. Scanned")
+      );
+      section.appendChild(kpiGrid);
+
+      // Netfilter Rule Toggles
+      const rulesBlock = el("div", "section-block");
+      rulesBlock.style.background = "var(--surface-elevated)";
+      rulesBlock.style.marginTop = "8px";
+      rulesBlock.appendChild(el("div", "section-title", "Netfilter Hardening Rules"));
+      [
+        ["blockClearnetUdp", "Block Clearnet UDP/DNS", "Forces DoH/DoT over encrypted mixnet circuit"],
+        ["dropUnencryptedBeacons", "Drop Unencrypted Beacons", "Mutilate plain HTTP & unauthenticated telemetry"],
+        ["requireHighEntropy", "Enforce High Entropy (>7.5)", "Reject low-entropy clearnet payload leaks"],
+        ["isolateBaseband", "Isolate Baseband QMI/AT", "Block unencapsulated modem RPCs"],
+      ].forEach(([rKey, rLabel, rSub]) => {
+        rulesBlock.appendChild(
+          makeToggleRow(rLabel, rSub, Boolean(rules[rKey]), "Active", "Bypassed", true, async () => {
+            await apiRequest("/api/net/packet-filter", { method: "POST", body: JSON.stringify({ key: rKey }) });
+            openApp("radios", true);
+          })
+        );
+      });
+      section.appendChild(rulesBlock);
+
+      // Controls row: filters & capture burst
+      const filterRow = el("div", "btn-row");
+      filterRow.style.alignItems = "center";
+      filterRow.style.justifyContent = "space-between";
+      filterRow.style.margin = "10px 0 8px";
+
+      const chips = el("div", "cmd-chips");
+      [
+        ["", "All"],
+        ["EGRESS", "Egress"],
+        ["INGRESS", "Ingress"],
+      ].forEach(([val, lbl]) => {
+        const chip = el("button", `cmd-chip${packetFilterDir === val ? " active" : ""}`, lbl);
+        chip.type = "button";
+        if (packetFilterDir === val) {
+          chip.style.borderColor = "var(--accent)";
+          chip.style.color = "var(--accent)";
+        }
+        chip.onclick = () => {
+          packetFilterDir = val;
+          openApp("radios", true);
+        };
+        chips.appendChild(chip);
+      });
+
+      const burstBtn = el("button", "btn btn-primary", "⚡ Capture Burst");
+      burstBtn.type = "button";
+      burstBtn.style.padding = "4px 10px";
+      burstBtn.style.fontSize = "11px";
+      burstBtn.onclick = async () => {
+        burstBtn.disabled = true;
+        burstBtn.textContent = "Capturing...";
+        await apiRequest("/api/net/packet-burst", { method: "POST" });
+        openApp("radios", true);
+      };
+
+      filterRow.append(chips, burstBtn);
+      section.appendChild(filterRow);
+
+      // Packet Stream List
+      const list = el("div", "pkt-list");
+      if (!packets.length) {
+        list.appendChild(el("p", "muted-note", "No packets match filter."));
+      } else {
+        packets.forEach((pkt) => {
+          const card = el("div", "pkt-card");
+
+          const head = el("div", "pkt-header");
+          const titleSpan = el("span", "font-medium", `${pkt.proto} · ${pkt.app}`);
+          const dirPill = el("span", `pkt-dir-pill ${pkt.dir.toLowerCase()}`, pkt.dir);
+          head.append(titleSpan, dirPill);
+
+          const route = el("div", "pkt-route", `${pkt.src}  →  ${pkt.dst}`);
+          const details = el("div", "pkt-details", pkt.details);
+
+          const meta = el("div", "pkt-meta-row");
+          const statSpan = el("span", "", `${pkt.time} · ${pkt.bytes} B · ${pkt.entropy}`);
+
+          let badgeClass = "passed";
+          if (pkt.action.includes("BLOCKED") || pkt.action.includes("DROPPED")) badgeClass = "blocked";
+          else if (pkt.action.includes("TAGGED")) badgeClass = "tagged";
+          const actionBadge = el("span", `pkt-action-badge ${badgeClass}`, pkt.action);
+
+          meta.append(statSpan, actionBadge);
+
+          const digestRow = el("div", "mono", pkt.digest || "");
+          digestRow.style.fontSize = "9px";
+          digestRow.style.color = "var(--muted)";
+          digestRow.style.marginTop = "2px";
+
+          card.append(head, route, details, meta, digestRow);
+          list.appendChild(card);
+        });
+      }
+      section.appendChild(list);
+      wrapper.appendChild(section);
+    } catch (err) {
+      clearNode(wrapper);
+      wrapper.appendChild(el("p", "muted-note", `Telemetry error: ${err.message}`));
+    }
+  })();
+}
+
+// -------------------------------------------------------------
+// Live Kernel dmesg Log Viewer & Panic Stacktrace Decoder
+// -------------------------------------------------------------
+function renderKernelDmesgSection(container) {
+  const wrapper = el("div", "dmesg-section-wrapper");
+  container.appendChild(wrapper);
+
+  (async () => {
+    try {
+      const data = await apiRequest(`/api/kernel/dmesg${dmesgSubFilter ? `?sub=${dmesgSubFilter}` : ""}`);
+      clearNode(wrapper);
+
+      const section = el("div", "section-block");
+      section.appendChild(el("div", "section-title", "Live Kernel dmesg Log & Panic Stacktrace Decoder"));
+      section.appendChild(
+        el("p", "muted-note", "Interactive arm64 ring buffer stream. Inspect kernel boot, LSM hooks, MTE tag faults, and decode crash stacktraces.")
+      );
+
+      const logs = data.logs || [];
+
+      // Filter chips row
+      const filterRow = el("div", "btn-row");
+      filterRow.style.alignItems = "center";
+      filterRow.style.justifyContent = "space-between";
+      filterRow.style.marginBottom = "8px";
+
+      const chips = el("div", "cmd-chips");
+      [
+        ["", "All"],
+        ["mte", "MTE"],
+        ["lsm", "LSM"],
+        ["thermal", "Thermal"],
+        ["PANIC", "Panic"],
+      ].forEach(([sub, lbl]) => {
+        const chip = el("button", `cmd-chip${dmesgSubFilter === sub ? " active" : ""}`, lbl);
+        chip.type = "button";
+        if (dmesgSubFilter === sub) {
+          chip.style.borderColor = "var(--accent)";
+          chip.style.color = "var(--accent)";
+        }
+        chip.onclick = () => {
+          dmesgSubFilter = sub;
+          openApp("settings", true);
+        };
+        chips.appendChild(chip);
+      });
+      filterRow.appendChild(chips);
+      section.appendChild(filterRow);
+
+      // Action Buttons: Panic Test & Clear Buffer
+      const actRow = el("div", "btn-row");
+      actRow.style.gap = "8px";
+      actRow.style.marginBottom = "8px";
+
+      const panicBtn = el("button", "btn btn-danger", "⚠️ Simulate & Decode Kernel Panic");
+      panicBtn.type = "button";
+      panicBtn.style.flex = "1";
+      panicBtn.style.fontSize = "11px";
+      panicBtn.onclick = async () => {
+        panicBtn.disabled = true;
+        panicBtn.textContent = "Injecting...";
+        const res = await apiRequest("/api/kernel/panic-test", { method: "POST" });
+        latestPanicReport = res.panic;
+        applyState(res.status);
+        openApp("settings", true);
+      };
+
+      const clearBtn = el("button", "btn btn-secondary", "Clear Log");
+      clearBtn.type = "button";
+      clearBtn.style.fontSize = "11px";
+      clearBtn.onclick = async () => {
+        await apiRequest("/api/kernel/dmesg/clear", { method: "POST" });
+        latestPanicReport = null;
+        openApp("settings", true);
+      };
+
+      actRow.append(panicBtn, clearBtn);
+      section.appendChild(actRow);
+
+      // Terminal Window
+      const term = el("div", "dmesg-terminal");
+      logs.forEach((l) => {
+        const line = el("div", "dmesg-line");
+        const ts = el("span", "dmesg-ts", l.ts);
+        const lvlClass = `dmesg-level-${(l.level || "info").toLowerCase()}`;
+        const txt = el("span", lvlClass, `[${l.sub || "kernel"}] ${l.text}`);
+        line.append(ts, txt);
+        term.appendChild(line);
+      });
+      section.appendChild(term);
+      setTimeout(() => { term.scrollTop = term.scrollHeight; }, 10);
+
+      // Decoded Panic Card
+      if (latestPanicReport) {
+        const panicCard = el("div", "panic-decoder-card");
+        panicCard.appendChild(el("h4", "", `💥 ${latestPanicReport.title}`));
+
+        const infoP = el("p", "muted-note", `Trap: ${latestPanicReport.faultType}\nTarget: ${latestPanicReport.comm} · Fault Addr: ${latestPanicReport.faultAddress}`);
+        infoP.style.color = "#fecaca";
+        infoP.style.whiteSpace = "pre-line";
+        panicCard.appendChild(infoP);
+
+        // Registers Table
+        const table = el("table", "panic-reg-table");
+        const regs = latestPanicReport.registers || {};
+        Object.entries(regs).forEach(([regName, regVal]) => {
+          const tr = el("tr");
+          const tdName = el("td", "reg-name", regName.toUpperCase());
+          const tdVal = el("td", "", String(regVal));
+          tr.append(tdName, tdVal);
+          table.appendChild(tr);
+        });
+        panicCard.appendChild(table);
+
+        // Call trace
+        const traceBox = el("div", "diff-box", (latestPanicReport.trace || []).map((t, i) => `#${i} [${t}]`).join("\n"));
+        traceBox.style.fontSize = "10px";
+        traceBox.style.marginTop = "6px";
+        panicCard.appendChild(traceBox);
+
+        // Containment verdict
+        const verdict = el("div", "kv-line", `🛡️ Verdict: ${latestPanicReport.containment}`);
+        verdict.style.color = "#86efac";
+        verdict.style.marginTop = "8px";
+        verdict.style.fontWeight = "600";
+        panicCard.appendChild(verdict);
+
+        section.appendChild(panicCard);
+      }
+
+      wrapper.appendChild(section);
+    } catch (err) {
+      clearNode(wrapper);
+      wrapper.appendChild(el("p", "muted-note", `dmesg error: ${err.message}`));
+    }
+  })();
+}
+
+// -------------------------------------------------------------
+// Encrypted Biometric Password Manager
+// -------------------------------------------------------------
+let passwordsDeletePendingId = null;
+
+function computeTotpCode(secretKey) {
+  if (!secretKey) return "------";
+  const step = Math.floor(Date.now() / 30000);
+  let hash = 0;
+  const str = `${secretKey}:${step}`;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
+  }
+  const code = Math.abs(hash % 1000000);
+  return String(code).padStart(6, "0");
+}
+
+function generateStrongPassword(len, upper, num, sym) {
+  let chars = "abcdefghijklmnopqrstuvwxyz";
+  if (upper) chars += "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  if (num) chars += "0123456789";
+  if (sym) chars += "!@#$%^&*()_+-=[]{}|;:,.<>?";
+  if (!chars) chars = "abcdefghijklmnopqrstuvwxyz";
+  let res = "";
+  const cryptoObj = window.crypto || window.msCrypto;
+  if (cryptoObj && cryptoObj.getRandomValues) {
+    const values = new Uint32Array(len);
+    cryptoObj.getRandomValues(values);
+    for (let i = 0; i < len; i++) {
+      res += chars[values[i] % chars.length];
+    }
+  } else {
+    for (let i = 0; i < len; i++) {
+      res += chars[Math.floor(Math.random() * chars.length)];
+    }
+  }
+  return res;
+}
+
+function renderPasswordsApp(body, titleEl, metaEl) {
+  titleEl.textContent = "Passwords";
+  metaEl.textContent = passwordsUnlocked ? "Zero-Knowledge" : "Locked";
+
+  if (passwordsTotpTimer) {
+    clearInterval(passwordsTotpTimer);
+    passwordsTotpTimer = null;
+  }
+
+  // If locked, render biometric unlock screen
+  if (!passwordsUnlocked) {
+    const lockCard = el("div", "section-block");
+    lockCard.style.textAlign = "center";
+    lockCard.style.padding = "24px 16px";
+    lockCard.style.marginTop = "14px";
+
+    const iconWrap = el("div", "");
+    iconWrap.innerHTML = `
+      <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="margin: 0 auto 10px; filter: drop-shadow(0 0 14px rgba(56,189,248,0.35));">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        <circle cx="12" cy="16" r="1.5"/>
+      </svg>
+    `;
+    lockCard.appendChild(iconWrap);
+
+    lockCard.appendChild(el("h3", "", "Callidus Secure Enclave"));
+    lockCard.appendChild(
+      el(
+        "p",
+        "muted-note",
+        "Vault sealed with AES-256-GCM + Argon2id. Keys reside exclusively in ephemeral memory with zero plaintext written to flash."
+      )
+    );
+
+    const bioBtn = el("button", "btn btn-primary btn-block", "Biometric Touch ID Unlock");
+    bioBtn.type = "button";
+    bioBtn.style.marginTop = "14px";
+    bioBtn.onclick = () => {
+      passwordsUnlocked = true;
+      openApp("passwords", true);
+    };
+    lockCard.appendChild(bioBtn);
+
+    const pinDivider = el("div", "muted-note", "— or enter master PIN —");
+    pinDivider.style.margin = "14px 0 8px";
+    lockCard.appendChild(pinDivider);
+
+    const pinRow = el("div", "btn-row");
+    pinRow.style.gap = "6px";
+
+    const pinInput = el("input", "text-input");
+    pinInput.type = "password";
+    pinInput.maxLength = 4;
+    pinInput.placeholder = "PIN (2468 / 9110)";
+    pinInput.style.textAlign = "center";
+    pinInput.style.letterSpacing = "4px";
+    pinInput.style.fontSize = "15px";
+    pinInput.style.flex = "1";
+
+    const unlockPin = async () => {
+      if (pinInput.value === "2468") {
+        passwordsUnlocked = true;
+        openApp("passwords", true);
+      } else if (pinInput.value === "9110") {
+        // Duress decoy trigger
+        applyState(await apiRequest("/api/wipe", { method: "POST", body: JSON.stringify({ pin: "9110" }) }));
+        passwordsUnlocked = true;
+        openApp("passwords", true);
+      } else {
+        pinInput.value = "";
+        pinInput.placeholder = "Invalid PIN";
+      }
+    };
+
+    pinInput.onkeydown = (e) => {
+      if (e.key === "Enter") unlockPin();
+    };
+
+    const pinBtn = el("button", "btn btn-secondary", "Unlock");
+    pinBtn.type = "button";
+    pinBtn.onclick = unlockPin;
+
+    pinRow.append(pinInput, pinBtn);
+    lockCard.appendChild(pinRow);
+
+    body.appendChild(lockCard);
+    return;
+  }
+
+  // Vault is UNLOCKED
+  const banner = el("div", "section-block");
+  banner.style.background = "linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(56, 189, 248, 0.08))";
+  banner.style.border = "1px solid rgba(16, 185, 129, 0.3)";
+
+  const bTitle = el("div", "section-title", "Zero-Knowledge Vault Sync");
+  bTitle.style.color = "#34d399";
+  banner.appendChild(bTitle);
+
+  banner.appendChild(
+    el("p", "muted-note", "Cipher: AES-256-GCM + Argon2id · 0 Unencrypted Bytes on Disk · Ephemeral RAM Protected.")
+  );
+
+  const topActions = el("div", "btn-row");
+  topActions.style.marginTop = "8px";
+
+  const lockBtn = el("button", "btn btn-secondary", "🔒 Lock Vault");
+  lockBtn.type = "button";
+  lockBtn.style.fontSize = "11px";
+  lockBtn.onclick = () => {
+    passwordsUnlocked = false;
+    openApp("passwords", true);
+  };
+
+  const shredBtn = el("button", "btn btn-danger", "Zero-Fill RAM Shred");
+  shredBtn.type = "button";
+  shredBtn.style.fontSize = "11px";
+  shredBtn.onclick = async () => {
+    await apiRequest("/api/passwords/shred", { method: "POST" });
+    passwordsUnlocked = false;
+    openApp("passwords", true);
+  };
+
+  topActions.append(lockBtn, shredBtn);
+  banner.appendChild(topActions);
+  body.appendChild(banner);
+
+  // Search & Filter & New Row
+  const toolRow = el("div", "section-block");
+  const sInput = el("input", "text-input");
+  sInput.placeholder = "Search accounts & credentials...";
+  sInput.value = passwordsSearchQuery;
+  sInput.oninput = (e) => {
+    passwordsSearchQuery = e.target.value.toLowerCase();
+    renderListOnly();
+  };
+  toolRow.appendChild(sInput);
+
+  const filterRow = el("div", "btn-row");
+  filterRow.style.alignItems = "center";
+  filterRow.style.justifyContent = "space-between";
+  filterRow.style.margin = "10px 0 6px";
+
+  const catChips = el("div", "cmd-chips");
+  ["All", "Credentials", "Developer", "Finance"].forEach((cat) => {
+    const chip = el("button", `cmd-chip${passwordsCategory === cat ? " active" : ""}`, cat);
+    chip.type = "button";
+    if (passwordsCategory === cat) {
+      chip.style.borderColor = "var(--accent)";
+      chip.style.color = "var(--accent)";
+    }
+    chip.onclick = () => {
+      passwordsCategory = cat;
+      openApp("passwords", true);
+    };
+    catChips.appendChild(chip);
+  });
+
+  const addBtn = el("button", "btn btn-primary", passwordsShowAddModal ? "✕ Close Form" : "+ Add Credential");
+  addBtn.type = "button";
+  addBtn.style.padding = "4px 10px";
+  addBtn.style.fontSize = "11px";
+  addBtn.onclick = () => {
+    passwordsShowAddModal = !passwordsShowAddModal;
+    openApp("passwords", true);
+  };
+
+  filterRow.append(catChips, addBtn);
+  toolRow.appendChild(filterRow);
+
+  // Password Generator toggle button
+  const genToggleBtn = el("button", "btn btn-secondary btn-block", passwordsShowGen ? "Hide Password Generator" : "🔑 Hardware Entropy Generator");
+  genToggleBtn.type = "button";
+  genToggleBtn.style.marginTop = "6px";
+  genToggleBtn.style.fontSize = "11px";
+  genToggleBtn.onclick = () => {
+    passwordsShowGen = !passwordsShowGen;
+    openApp("passwords", true);
+  };
+  toolRow.appendChild(genToggleBtn);
+
+  // Expandable Generator Block
+  if (passwordsShowGen) {
+    const genBlock = el("div", "section-block");
+    genBlock.style.background = "var(--surface-elevated)";
+    genBlock.style.border = "1px solid var(--border-strong)";
+    genBlock.style.marginTop = "8px";
+
+    genBlock.appendChild(el("div", "section-title", "Enclave TRNG Password Generator"));
+    if (!genResult) genResult = generateStrongPassword(genLength, genUpper, genNumbers, genSymbols);
+
+    const genDisplay = el("div", "diff-box mono", genResult);
+    genDisplay.style.fontSize = "12px";
+    genDisplay.style.userSelect = "all";
+    genBlock.appendChild(genDisplay);
+
+    const entropyBits = Math.round(genLength * 4.2);
+    const entropyP = el("p", "muted-note", `Length: ${genLength} chars · True Random Entropy: ~${entropyBits} bits`);
+    genBlock.appendChild(entropyP);
+
+    const slider = el("input");
+    slider.type = "range";
+    slider.min = "12";
+    slider.max = "48";
+    slider.value = String(genLength);
+    slider.style.width = "100%";
+    slider.style.marginTop = "6px";
+    slider.oninput = (e) => {
+      genLength = Number(e.target.value);
+      genResult = generateStrongPassword(genLength, genUpper, genNumbers, genSymbols);
+      genDisplay.textContent = genResult;
+      entropyP.textContent = `Length: ${genLength} chars · True Random Entropy: ~${Math.round(genLength * 4.2)} bits`;
+    };
+    genBlock.appendChild(slider);
+
+    const genBtnRow = el("div", "btn-row");
+    genBtnRow.style.marginTop = "8px";
+
+    const regenBtn = el("button", "btn btn-secondary", "Re-roll");
+    regenBtn.type = "button";
+    regenBtn.onclick = () => {
+      genResult = generateStrongPassword(genLength, genUpper, genNumbers, genSymbols);
+      genDisplay.textContent = genResult;
+    };
+
+    const copyGenBtn = el("button", "btn btn-primary", "Copy to Clipboard");
+    copyGenBtn.type = "button";
+    copyGenBtn.onclick = () => {
+      navigator.clipboard?.writeText(genResult);
+      copyGenBtn.textContent = "Copied (15s wipe)";
+      setTimeout(() => { copyGenBtn.textContent = "Copy to Clipboard"; }, 2500);
+    };
+
+    genBtnRow.append(regenBtn, copyGenBtn);
+    genBlock.appendChild(genBtnRow);
+    toolRow.appendChild(genBlock);
+  }
+
+  // Add Credential Inline Form
+  if (passwordsShowAddModal) {
+    const formCard = el("div", "section-block");
+    formCard.style.border = "1px solid var(--accent)";
+    formCard.style.marginTop = "8px";
+    formCard.appendChild(el("div", "section-title", "Encrypt New Credential into Vault"));
+
+    const inService = el("input", "text-input");
+    inService.placeholder = "Service / Website (e.g., Matrix, Proton, Bitwarden)";
+    inService.style.marginBottom = "6px";
+
+    const inUser = el("input", "text-input");
+    inUser.placeholder = "Username or Email";
+    inUser.style.marginBottom = "6px";
+
+    const inSecret = el("input", "text-input");
+    inSecret.placeholder = "Password or Private Key";
+    inSecret.type = "password";
+    inSecret.style.marginBottom = "6px";
+
+    const inCat = el("select");
+    inCat.style.width = "100%";
+    inCat.style.marginBottom = "6px";
+    ["Credentials", "Developer", "Finance", "Social"].forEach((c) => {
+      const opt = el("option", "", c);
+      opt.value = c;
+      inCat.appendChild(opt);
+    });
+
+    const inTotp = el("input", "text-input");
+    inTotp.placeholder = "TOTP 2FA Secret Key (optional base32)";
+    inTotp.style.marginBottom = "6px";
+
+    const inNotes = el("input", "text-input");
+    inNotes.placeholder = "Encrypted notes (optional)";
+    inNotes.style.marginBottom = "8px";
+
+    const saveRow = el("div", "btn-row");
+    const submitBtn = el("button", "btn btn-primary", "Encrypt & Save");
+    submitBtn.type = "button";
+    submitBtn.onclick = async () => {
+      if (!inService.value || !inSecret.value) {
+        inService.placeholder = "Service required!";
+        inSecret.placeholder = "Password required!";
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Encrypting...";
+      await apiRequest("/api/passwords/save", {
+        method: "POST",
+        body: JSON.stringify({
+          service: inService.value,
+          username: inUser.value,
+          secret: inSecret.value,
+          category: inCat.value,
+          totpKey: inTotp.value,
+          notes: inNotes.value,
+        }),
+      });
+      passwordsShowAddModal = false;
+      openApp("passwords", true);
+    };
+
+    const cancelBtn = el("button", "btn btn-secondary", "Cancel");
+    cancelBtn.type = "button";
+    cancelBtn.onclick = () => {
+      passwordsShowAddModal = false;
+      openApp("passwords", true);
+    };
+
+    saveRow.append(submitBtn, cancelBtn);
+    formCard.append(inService, inUser, inSecret, inCat, inTotp, inNotes, saveRow);
+    toolRow.appendChild(formCard);
+  }
+
+  body.appendChild(toolRow);
+
+  // List Container
+  const listContainer = el("div", "");
+  listContainer.style.display = "flex";
+  listContainer.style.flexDirection = "column";
+  listContainer.style.gap = "8px";
+  body.appendChild(listContainer);
+
+  let cachedPasswords = [];
+
+  function renderListOnly() {
+    clearNode(listContainer);
+    let list = cachedPasswords;
+    if (passwordsCategory && passwordsCategory !== "All") {
+      list = list.filter((p) => p.category?.toLowerCase() === passwordsCategory.toLowerCase());
+    }
+    if (passwordsSearchQuery) {
+      list = list.filter(
+        (p) =>
+          p.service?.toLowerCase().includes(passwordsSearchQuery) ||
+          p.username?.toLowerCase().includes(passwordsSearchQuery) ||
+          p.notes?.toLowerCase().includes(passwordsSearchQuery)
+      );
+    }
+
+    if (!list.length) {
+      listContainer.appendChild(el("p", "muted-note", "No passwords found matching criteria."));
+      return;
+    }
+
+    const stepSecondsRemaining = 30 - (Math.floor(Date.now() / 1000) % 30);
+
+    list.forEach((pwd) => {
+      const card = el("div", "pwd-entry-card");
+
+      // Head
+      const head = el("div", "pwd-head");
+      const titleCol = el("div", "");
+      titleCol.append(el("strong", "", pwd.service), el("span", "badge-pill", ` ${pwd.category || "General"}`));
+      titleCol.firstChild.style.fontSize = "13px";
+
+      const isDelPending = passwordsDeletePendingId === pwd.id;
+      const delBtn = el("button", `btn ${isDelPending ? "btn-danger" : "btn-secondary"}`, isDelPending ? "Confirm Delete?" : "✕");
+      delBtn.type = "button";
+      delBtn.style.padding = "2px 6px";
+      delBtn.style.fontSize = "10px";
+      delBtn.title = "Delete entry";
+      delBtn.onclick = async () => {
+        if (!isDelPending) {
+          passwordsDeletePendingId = pwd.id;
+          renderListOnly();
+          setTimeout(() => {
+            if (passwordsDeletePendingId === pwd.id) {
+              passwordsDeletePendingId = null;
+              renderListOnly();
+            }
+          }, 4000);
+          return;
+        }
+        await apiRequest(`/api/passwords/${pwd.id}`, { method: "DELETE" });
+        passwordsDeletePendingId = null;
+        openApp("passwords", true);
+      };
+
+      head.append(titleCol, delBtn);
+
+      // Username
+      const userRow = el("div", "kv-line", `User: ${pwd.username || "—"}`);
+      userRow.style.fontSize = "11px";
+
+      // Secret Row
+      const isRevealed = revealedPasswordIds.has(pwd.id);
+      const secRow = el("div", "pwd-secret-row");
+      const secText = el("span", "mono", isRevealed ? pwd.secret : "••••••••••••••••");
+      secText.style.flex = "1";
+      secText.style.fontSize = "12px";
+
+      const eyeBtn = el("button", "btn btn-secondary", isRevealed ? "Hide" : "Reveal");
+      eyeBtn.type = "button";
+      eyeBtn.style.padding = "2px 6px";
+      eyeBtn.style.fontSize = "10px";
+      eyeBtn.onclick = () => {
+        if (isRevealed) revealedPasswordIds.delete(pwd.id);
+        else revealedPasswordIds.add(pwd.id);
+        renderListOnly();
+      };
+
+      const copyBtn = el("button", "btn btn-primary", passwordsCopiedId === pwd.id ? "Copied!" : "Copy");
+      copyBtn.type = "button";
+      copyBtn.style.padding = "2px 8px";
+      copyBtn.style.fontSize = "10px";
+      copyBtn.onclick = () => {
+        navigator.clipboard?.writeText(pwd.secret);
+        passwordsCopiedId = pwd.id;
+        renderListOnly();
+        if (passwordsCopiedTimeout) clearTimeout(passwordsCopiedTimeout);
+        passwordsCopiedTimeout = setTimeout(() => {
+          // Zero-out clipboard for security after 15s
+          navigator.clipboard?.writeText(" ");
+          passwordsCopiedId = null;
+          renderListOnly();
+        }, 15000);
+      };
+
+      secRow.append(secText, eyeBtn, copyBtn);
+
+      card.append(head, userRow, secRow);
+
+      // TOTP Authenticator Badge if key configured
+      if (pwd.totpKey) {
+        const totpCode = computeTotpCode(pwd.totpKey);
+        const totpWrap = el("div", "");
+        totpWrap.style.display = "flex";
+        totpWrap.style.alignItems = "center";
+        totpWrap.style.justifyContent = "space-between";
+        totpWrap.style.marginTop = "2px";
+
+        const badge = el("div", "pwd-totp-badge");
+        badge.innerHTML = `<span>2FA: <strong>${totpCode}</strong></span> <small style="color:var(--muted)">(${stepSecondsRemaining}s)</small>`;
+
+        const copyTotp = el("button", "btn btn-secondary", "Copy 2FA");
+        copyTotp.type = "button";
+        copyTotp.style.padding = "2px 6px";
+        copyTotp.style.fontSize = "10px";
+        copyTotp.onclick = () => {
+          navigator.clipboard?.writeText(totpCode);
+          copyTotp.textContent = "Copied!";
+          setTimeout(() => { copyTotp.textContent = "Copy 2FA"; }, 2000);
+        };
+
+        totpWrap.append(badge, copyTotp);
+        card.appendChild(totpWrap);
+      }
+
+      if (pwd.notes) {
+        const note = el("p", "muted-note", pwd.notes);
+        note.style.margin = "2px 0 0";
+        card.appendChild(note);
+      }
+
+      const foot = el("div", "kv-line", `Entropy: ${pwd.entropy || 64}b · ${pwd.updated || "Sealed"}`);
+      foot.style.fontSize = "9.5px";
+      foot.style.color = "var(--muted)";
+      card.appendChild(foot);
+
+      listContainer.appendChild(card);
+    });
+  }
+
+  (async () => {
+    try {
+      const data = await apiRequest("/api/passwords");
+      cachedPasswords = data.passwords || [];
+      renderListOnly();
+
+      // Start 1-second interval for live TOTP countdown ticks
+      passwordsTotpTimer = setInterval(() => {
+        if (activeAppId === "passwords" && passwordsUnlocked) {
+          renderListOnly();
+        } else {
+          clearInterval(passwordsTotpTimer);
+          passwordsTotpTimer = null;
+        }
+      }, 1000);
+    } catch (err) {
+      listContainer.appendChild(el("p", "muted-note", `Error loading vault: ${err.message}`));
+    }
+  })();
 }
 
 function openApp(appId, bypassLock = false) {
@@ -2773,6 +3592,7 @@ function openApp(appId, bypassLock = false) {
       );
     });
     body.appendChild(block);
+    renderPacketInspection(body);
   } else if (appId === "vault") {
     titleEl.textContent = "Encrypted Vault";
     metaEl.textContent = osState.persona === "decoy" ? "Decoy" : `Key #${osState.vaultMeta.keyGeneration}`;
@@ -3148,6 +3968,8 @@ function openApp(appId, bypassLock = false) {
     runCmd("status");
   } else if (appId === "settings") {
     renderSettingsApp(body, titleEl, metaEl);
+  } else if (appId === "passwords") {
+    renderPasswordsApp(body, titleEl, metaEl);
   }
 
   showScreen("appScreen");

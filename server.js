@@ -549,6 +549,181 @@ function deriveIdentity(appId, epoch) {
 const PRIMARY_PIN = "2468";
 const DURESS_PIN = "9110";
 
+function createInitialDmesg() {
+  const ts = (sec) => `[   ${sec.toFixed(6).padStart(11, " ")}]`;
+  return [
+    { ts: ts(0.0), level: "INFO", sub: "boot", text: "Linux version 6.6.45-callidus-hardened-arm64 (gcc-14.2.0, lld-18.1.0) #1 SMP PREEMPT_DYNAMIC" },
+    { ts: ts(0.00241), level: "SEC", sub: "avb", text: "avb_slot_verify.c: verified boot partition slot A digest sha256:7c9e1f82... (AVB_SLOT_VERIFY_RESULT_OK)" },
+    { ts: ts(0.00512), level: "INFO", sub: "cpu", text: "ARMv9.2-A (8 cores): 1x Cortex-X3 (3.05 GHz), 3x Cortex-A715 (2.65 GHz), 4x Cortex-A510 (1.80 GHz)" },
+    { ts: ts(0.0084), level: "SEC", sub: "mte", text: "MTE: Tagging active in kernel and user spaces (mode: sync, seed: 0x4f82a17b9c)" },
+    { ts: ts(0.0142), level: "SEC", sub: "lsm", text: "LSM: Security Framework initialized: SELinux (enforcing), Lockdown (confidentiality), Yama (scope=2), Landlock" },
+    { ts: ts(0.021), level: "SEC", sub: "sysctl", text: "sysctl: kernel.kptr_restrict=2, kernel.dmesg_restrict=1, kernel.unprivileged_bpf_disabled=1, kernel.io_uring_disabled=2" },
+    { ts: ts(0.0345), level: "INFO", sub: "sched", text: "schedutil: Energy Aware Scheduler (EAS) active with dynamic DVFS governor" },
+    { ts: ts(0.0489), level: "INFO", sub: "thermal", text: "thermal: automated thermal policy active, core_temp=46C (throttle threshold 75C)" },
+    { ts: ts(0.0612), level: "SEC", sub: "netfilter", text: "netfilter: nft_conntrack initialized with strict reverse-path filtering (rp_filter=1)" },
+    { ts: ts(0.0784), level: "SEC", sub: "rf", text: "callidus_rf_guard: cellular baseband IPC isolated via hardware switch; raw modem AT commands blocked" },
+    { ts: ts(0.0921), level: "INFO", sub: "mixnet", text: "callidus_onion: 3-hop multi-hop routing tunnel established with cover traffic chaff worker" },
+  ];
+}
+
+function createInitialPackets() {
+  return [
+    {
+      id: "pkt-1",
+      time: "09:41:02.114",
+      dir: "EGRESS",
+      app: "Anon Browser",
+      proto: "Noise_XX_25519",
+      src: "10.0.0.2:51820",
+      dst: "198.51.100.24:443 [Guard Hop 1]",
+      bytes: 1420,
+      entropy: "7.98 bits/byte",
+      action: "PASSED (Encrypted)",
+      details: "Client ephemeral pubkey sealed via Curve25519; payload padding enforced (512-byte blocks).",
+      digest: "sha256:d8a21f4c...",
+    },
+    {
+      id: "pkt-2",
+      time: "09:41:03.450",
+      dir: "EGRESS",
+      app: "Kernel Chaff Worker",
+      proto: "Chaff Frame",
+      src: "10.0.0.2:49152",
+      dst: "203.0.113.88:8080 [Mixnet Bridge]",
+      bytes: 1024,
+      entropy: "7.96 bits/byte",
+      action: "TAGGED (Cover Chaff)",
+      details: "Poisson distributed cover chaff burst; timing obfuscation applied to prevent packet length correlation.",
+      digest: "sha256:3e4b77a0...",
+    },
+    {
+      id: "pkt-3",
+      time: "09:41:04.012",
+      dir: "EGRESS",
+      app: "Android GMS Sandbox",
+      proto: "Clearnet HTTPS",
+      src: "10.0.0.4:54320",
+      dst: "142.250.180.14:443 [telemetry.google.com]",
+      bytes: 840,
+      entropy: "6.22 bits/byte",
+      action: "BLOCKED (Clearnet Leak)",
+      details: "Netfilter caught outbound telemetry beacon bypassing onion bridge; dropped at interface hook.",
+      digest: "sha256:91f0c2a8...",
+    },
+    {
+      id: "pkt-4",
+      time: "09:41:04.882",
+      dir: "INGRESS",
+      app: "Private Comms",
+      proto: "OHTTP-HPKE",
+      src: "185.220.101.5:8053 [OHTTP Relay]",
+      dst: "10.0.0.2:51820",
+      bytes: 512,
+      entropy: "7.99 bits/byte",
+      action: "PASSED (Encrypted)",
+      details: "Hybrid Public Key Encryption (HPKE) encapsulated response verified with zero IP visibility.",
+      digest: "sha256:a4b73210...",
+    },
+    {
+      id: "pkt-5",
+      time: "09:41:05.310",
+      dir: "EGRESS",
+      app: "Baseband Modem",
+      proto: "Cellular AT/QMI",
+      src: "127.0.0.1:2001",
+      dst: "Modem Tower IPC",
+      bytes: 128,
+      entropy: "3.41 bits/byte",
+      action: "DROPPED (Baseband Cut)",
+      details: "Cellular tower ping blocked by hardware RF kill-switch; baseband processor in sandbox sleep state.",
+      digest: "sha256:00000000...",
+    },
+  ];
+}
+
+const INITIAL_PASSWORDS = [
+  {
+    id: "pwd-1",
+    service: "Signal Messenger",
+    username: "user.callidus.911",
+    secret: "s1g_9f82K#xL92m!pQ981Z",
+    entropy: 128,
+    category: "Communication",
+    totpKey: "JBSWY3DPEHPK3PXP",
+    notes: "Encrypted safety number verified with key fingerprint.",
+    updated: "Today, 09:12",
+  },
+  {
+    id: "pwd-2",
+    service: "ProtonMail Secure",
+    username: "secops@callidus.internal",
+    secret: "Pr0t0n#K3y-992!xR-782qQ",
+    entropy: 136,
+    category: "Work",
+    totpKey: "HXDMVJECJJWSRB3H",
+    notes: "Hardware security key YubiKey primary assertion.",
+    updated: "Yesterday",
+  },
+  {
+    id: "pwd-3",
+    service: "GitHub Deploy Key",
+    username: "git@github.com:LUCANCAELUM/Callidus-os-v2",
+    secret: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK9e2xM...",
+    entropy: 256,
+    category: "Development",
+    totpKey: "",
+    notes: "Read-only release signing key with no write scope.",
+    updated: "3 days ago",
+  },
+  {
+    id: "pwd-4",
+    service: "Nostr Decentralized Relay",
+    username: "npub182k9x...7a20",
+    secret: "nsec1948xk...9q2m",
+    entropy: 256,
+    category: "Identity",
+    totpKey: "",
+    notes: "Censorship-resistant social relay private key.",
+    updated: "5 days ago",
+  },
+  {
+    id: "pwd-5",
+    service: "WireGuard Mesh Tunnel",
+    username: "callidus-node-alpha",
+    secret: "yKn4w7+V5G...9mF82==",
+    entropy: 256,
+    category: "Network",
+    totpKey: "",
+    notes: "Pre-shared ChaCha20-Poly1305 symmetric tunnel key.",
+    updated: "Last week",
+  },
+];
+
+const DECOY_PASSWORDS = [
+  {
+    id: "dpwd-1",
+    service: "Public Library Catalog",
+    username: "reader.local",
+    secret: "BooksAreGreat2024!",
+    entropy: 64,
+    category: "Reading",
+    totpKey: "",
+    notes: "Local branch card #49281.",
+    updated: "2 weeks ago",
+  },
+  {
+    id: "dpwd-2",
+    service: "Daily Weather RSS",
+    username: "guest@meteo.org",
+    secret: "SunnyMorning#42",
+    entropy: 58,
+    category: "General",
+    totpKey: "",
+    notes: "Weather forecast syndication token.",
+    updated: "Last month",
+  },
+];
+
 function createOsState() {
   const dRom = sha256Hex("callidus-bootrom-v3");
   const dKern = sha256Hex("callidus-kernel-v3");
@@ -649,6 +824,15 @@ function createOsState() {
     },
     identity: deriveIdentity("anon-browser", 1),
     kernelConfig: createDefaultKernelConfig(),
+    packets: createInitialPackets(),
+    dmesg: createInitialDmesg(),
+    passwords: INITIAL_PASSWORDS.map((p) => ({ ...p })),
+    firewallRules: {
+      blockClearnetUdp: true,
+      dropUnencryptedBeacons: true,
+      requireHighEntropy: true,
+      isolateBaseband: true,
+    },
     lastAction: "Verified boot completed (4/4 stages)",
     wipeEvents: 0,
   };
@@ -852,6 +1036,13 @@ function performWipe({ reason, rotate = true, keepDecoy = false }) {
   os.mem.scrubQuarantine();
   if (reason === "panic" || reason === "duress" || reason === "deadman") {
     phoneStore.wipeSensitive();
+    os.passwords = keepDecoy ? DECOY_PASSWORDS.map((p) => ({ ...p })) : [];
+    os.dmesg.push({
+      ts: `[   ${(10.0 + Math.random() * 2).toFixed(6).padStart(11, " ")}]`,
+      level: "SEC",
+      sub: "crypto",
+      text: `crypto_shred: volatile RAM keys, passwords, and sessions wiped (reason: ${reason})`,
+    });
   }
   if (rotate) {
     os.epoch += 1;
@@ -1364,6 +1555,208 @@ app.post("/api/kernel/sysctl", (req, res) => {
   entry.value = nextVal;
   os.lastAction = `sysctl ${entry.key} = ${entry.value}`;
   res.json(buildStatusSnapshot());
+});
+
+// Real-Time Cryptographic Packet Inspection & Firewall
+app.get("/api/net/packet-log", (req, res) => {
+  const dir = String(req.query.dir || "");
+  let list = os.packets;
+  if (dir) list = list.filter((p) => p.dir.toLowerCase() === dir.toLowerCase());
+  const highEntropyCount = os.packets.filter((p) => parseFloat(p.entropy) >= 7.5).length;
+  const blockedCount = os.packets.filter((p) => p.action.includes("BLOCKED") || p.action.includes("DROPPED")).length;
+  res.json({
+    packets: list,
+    rules: os.firewallRules,
+    stats: {
+      total: os.packets.length,
+      highEntropyPct: os.packets.length ? Math.round((highEntropyCount / os.packets.length) * 100) : 100,
+      blockedCount,
+      bytesInspected: os.packets.reduce((acc, p) => acc + (p.bytes || 0), 0),
+    },
+  });
+});
+
+app.post("/api/net/packet-filter", (req, res) => {
+  const key = String(req.body?.key || "");
+  if (key in os.firewallRules) {
+    os.firewallRules[key] = !os.firewallRules[key];
+    os.lastAction = `Firewall rule ${key} set to ${os.firewallRules[key]}`;
+  }
+  res.json({ rules: os.firewallRules, status: buildStatusSnapshot() });
+});
+
+app.post("/api/net/packet-burst", (req, res) => {
+  const kinds = [
+    {
+      app: "Anon Browser",
+      proto: "Noise_XX_25519",
+      src: "10.0.0.2:51820",
+      dst: "198.51.100.24:443 [Guard Hop 1]",
+      bytes: 1420,
+      entropy: "7.98 bits/byte",
+      action: "PASSED (Encrypted)",
+      details: "Client ephemeral pubkey sealed via Curve25519; payload padding enforced (512-byte blocks).",
+    },
+    {
+      app: "Kernel Chaff Worker",
+      proto: "Chaff Frame",
+      src: "10.0.0.2:49152",
+      dst: "203.0.113.88:8080 [Mixnet Bridge]",
+      bytes: 1024,
+      entropy: "7.97 bits/byte",
+      action: "TAGGED (Cover Chaff)",
+      details: "Poisson distributed cover chaff burst; timing obfuscation applied to prevent packet length correlation.",
+    },
+    {
+      app: "Android Telemetry Probe",
+      proto: "Clearnet HTTPS",
+      src: "10.0.0.5:41200",
+      dst: "142.250.180.14:443 [beacon.ads.google.com]",
+      bytes: 780,
+      entropy: "5.88 bits/byte",
+      action: "BLOCKED (Clearnet Leak)",
+      details: "Outbound telemetry beacon blocked by netfilter rule; dropped at interface hook.",
+    },
+    {
+      app: "Private Comms",
+      proto: "OHTTP-HPKE",
+      src: "185.220.101.5:8053 [OHTTP Relay]",
+      dst: "10.0.0.2:51820",
+      bytes: 512,
+      entropy: "7.99 bits/byte",
+      action: "PASSED (Encrypted)",
+      details: "HPKE encapsulated response verified with zero IP visibility.",
+    },
+  ];
+  const pick = kinds[Math.floor(Math.random() * kinds.length)];
+  const now = new Date();
+  const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}.${String(now.getMilliseconds()).padStart(3, "0")}`;
+  const pkt = {
+    id: `pkt-${Date.now()}`,
+    time: timeStr,
+    dir: pick.proto === "OHTTP-HPKE" ? "INGRESS" : "EGRESS",
+    ...pick,
+    digest: `sha256:${crypto.randomBytes(4).toString("hex")}...`,
+  };
+  os.packets.unshift(pkt);
+  if (os.packets.length > 50) os.packets.pop();
+  os.lastAction = `Inspected ${pkt.proto} packet (${pkt.action})`;
+  res.json({ packet: pkt, total: os.packets.length });
+});
+
+// Live Kernel dmesg Log Viewer & Panic Stacktrace Decoder
+app.get("/api/kernel/dmesg", (req, res) => {
+  const sub = String(req.query.sub || "").toLowerCase();
+  let list = os.dmesg;
+  if (sub) list = list.filter((l) => l.sub?.toLowerCase().includes(sub) || l.level?.toLowerCase() === sub);
+  res.json({ logs: list, total: os.dmesg.length });
+});
+
+app.post("/api/kernel/dmesg/clear", (_req, res) => {
+  os.dmesg = [
+    {
+      ts: `[   ${(1.0).toFixed(6).padStart(11, " ")}]`,
+      level: "INFO",
+      sub: "dmesg",
+      text: "kernel: ring buffer log cleared by administrator (callidus-ctl)",
+    },
+  ];
+  res.json({ logs: os.dmesg });
+});
+
+app.post("/api/kernel/panic-test", (req, res) => {
+  const ts = `[   ${(12.45012 + Math.random()).toFixed(6).padStart(11, " ")}]`;
+  const panicLogs = [
+    { ts, level: "PANIC", sub: "mte", text: "Internal error: Oops - Hardened MTE Tag Check Fault: 0000000096000011 [#1] PREEMPT SMP" },
+    { ts, level: "PANIC", sub: "kernel", text: "CPU: 3 PID: 1422 Comm: untrusted_app Tainted: G        W    6.6.45-callidus-hardened-arm64" },
+    { ts, level: "PANIC", sub: "kernel", text: "Hardware name: Google Pixel 8 Pro (shiba) / Callidus Hardened Board" },
+    { ts, level: "PANIC", sub: "kernel", text: "pstate: 60400005 (nZCv daif +PAN -UAO -TCO -DIT -SSBS BTYPE=--)" },
+    { ts, level: "PANIC", sub: "kernel", text: "pc : [<ffff800008321044>] __memcpy_mte_check+0x24/0x60" },
+    { ts, level: "PANIC", sub: "kernel", text: "lr : [<ffff800008514210>] callidus_sandbox_probe+0x80/0x140" },
+    { ts, level: "PANIC", sub: "kernel", text: "sp : ffff80000a413d80 x29: ffff80000a413d80 x28: ffff000045210000" },
+    { ts, level: "PANIC", sub: "kernel", text: "Call trace: __memcpy_mte_check, callidus_sandbox_probe, sys_untrusted_worker, el0t_64_sync_handler" },
+    { ts, level: "SEC", sub: "mte", text: "MTE mitigation: Process 1422 isolated; tagged memory quarantined; no heap leakage permitted." },
+  ];
+  panicLogs.forEach((l) => os.dmesg.push(l));
+  os.lastAction = "Kernel panic simulated & captured in dmesg (MTE Fault #1422)";
+
+  const stacktrace = {
+    title: "MTE Synchronous Tag Check Fault (arm64)",
+    faultAddress: "0x0000000096000011",
+    faultType: "MTE Tag Check Mismatch (Heap Buffer Overflow or Use-After-Free trapped)",
+    comm: "untrusted_app [PID 1422]",
+    taint: "G W (Out-of-tree module / Hardened Sandbox)",
+    registers: {
+      pc: "ffff800008321044 (__memcpy_mte_check+0x24/0x60)",
+      lr: "ffff800008514210 (callidus_sandbox_probe+0x80/0x140)",
+      sp: "ffff80000a413d80",
+      pstate: "60400005 (EL1, DAIF masked)",
+      x0: "0x0000000000000000",
+      x1: "0xffff000045210000 [MTE Tag: 0x4]",
+      x2: "0x0000000000000100",
+    },
+    trace: [
+      "__memcpy_mte_check+0x24/0x60",
+      "callidus_sandbox_probe+0x80/0x140",
+      "sys_untrusted_worker+0x120/0x290",
+      "el0t_64_sync_handler+0x8c/0x110",
+      "el0t_64_sync+0x190/0x194",
+    ],
+    containment: "Contained by Memory Tagging Extension. No kernel data corrupted.",
+  };
+
+  res.json({ panic: stacktrace, logs: os.dmesg, status: buildStatusSnapshot() });
+});
+
+// Encrypted Biometric Password Manager
+app.get("/api/passwords", (_req, res) => {
+  res.json({
+    passwords: os.passwords,
+    zeroKnowledgeSync: true,
+    cipher: "AES-256-GCM + Argon2id",
+    persona: os.persona,
+  });
+});
+
+app.post("/api/passwords/save", (req, res) => {
+  const { service, username, secret, category, totpKey, notes } = req.body || {};
+  if (!service || !secret) {
+    return res.status(400).json({ error: "Service name and password are required" });
+  }
+  const id = req.body?.id || `pwd-${Date.now()}`;
+  const existingIdx = os.passwords.findIndex((p) => p.id === id);
+  const entry = {
+    id,
+    service: String(service).trim().slice(0, 60),
+    username: String(username || "").trim().slice(0, 80),
+    secret: String(secret).slice(0, 256),
+    category: String(category || "General").slice(0, 40),
+    totpKey: String(totpKey || "").trim().slice(0, 64),
+    notes: String(notes || "").slice(0, 300),
+    entropy: Math.min(256, Math.max(48, Math.round(String(secret).length * 4.2))),
+    updated: "Just now",
+  };
+  if (existingIdx >= 0) {
+    os.passwords[existingIdx] = entry;
+    os.lastAction = `Updated encrypted password entry for ${entry.service}`;
+  } else {
+    os.passwords.unshift(entry);
+    os.lastAction = `Stored encrypted password entry for ${entry.service}`;
+  }
+  res.json({ passwords: os.passwords, status: buildStatusSnapshot() });
+});
+
+app.delete("/api/passwords/:id", (req, res) => {
+  const id = req.params.id;
+  os.passwords = os.passwords.filter((p) => p.id !== id);
+  os.lastAction = `Deleted password entry ${id}`;
+  res.json({ passwords: os.passwords, status: buildStatusSnapshot() });
+});
+
+app.post("/api/passwords/shred", (_req, res) => {
+  os.passwords = [];
+  os.lastAction = "Password manager entries zero-filled and shredded";
+  res.json({ passwords: [], status: buildStatusSnapshot() });
 });
 
 const phoneStore = createPhoneStore();

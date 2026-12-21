@@ -599,4 +599,64 @@
     window.addEventListener("pointerup", onPointerUp, { passive: true });
     window.addEventListener("pointercancel", onPointerCancel, { passive: true });
   };
+
+  // Fluid 3D Glassmorphic Depth Tilting on Mouse / Device Gyroscope
+  (function initCardTilt() {
+    let targetX = 0;
+    let targetY = 0;
+    let curX = 0;
+    let curY = 0;
+    let rafId = 0;
+
+    function updateTilt() {
+      const frame = document.getElementById("phoneFrame");
+      if (!frame) return;
+      curX += (targetX - curX) * 0.14;
+      curY += (targetY - curY) * 0.14;
+      frame.style.setProperty("--tilt-x", `${curX.toFixed(2)}deg`);
+      frame.style.setProperty("--tilt-y", `${curY.toFixed(2)}deg`);
+      if (Math.abs(targetX - curX) > 0.02 || Math.abs(targetY - curY) > 0.02) {
+        rafId = requestAnimationFrame(updateTilt);
+      } else {
+        rafId = 0;
+      }
+    }
+
+    function queueUpdate() {
+      if (!rafId && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        rafId = requestAnimationFrame(updateTilt);
+      }
+    }
+
+    window.addEventListener("pointermove", (e) => {
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+      const frame = document.getElementById("phoneFrame");
+      if (!frame) return;
+      const rect = frame.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = (e.clientX - cx) / (window.innerWidth / 2);
+      const dy = (e.clientY - cy) / (window.innerHeight / 2);
+      targetY = Math.max(-7, Math.min(7, dx * 7.5));
+      targetX = Math.max(-7, Math.min(7, -dy * 7.5));
+      queueUpdate();
+    }, { passive: true });
+
+    window.addEventListener("pointerleave", () => {
+      targetX = 0;
+      targetY = 0;
+      queueUpdate();
+    });
+
+    if (window.DeviceOrientationEvent) {
+      window.addEventListener("deviceorientation", (e) => {
+        if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+        if (e.gamma !== null && e.beta !== null) {
+          targetY = Math.max(-9, Math.min(9, (e.gamma / 45) * 7.5));
+          targetX = Math.max(-9, Math.min(9, ((e.beta - 45) / 45) * -7.5));
+          queueUpdate();
+        }
+      }, { passive: true });
+    }
+  })();
 })();
