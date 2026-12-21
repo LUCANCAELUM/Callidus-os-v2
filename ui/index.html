@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Callidus OS — Interactive Mobile Shell</title>
+  <meta name="description" content="Privacy-first interactive mobile OS shell featuring a One UI 9 inspired interface combined with GrapheneOS exploit mitigation, Tails OS amnesia, adaptive mixnet chaffing, RF isolation, and automated metadata stripping." />
+  <meta property="og:title" content="Callidus OS" />
+  <meta property="og:description" content="Privacy-first One UI 9 inspired mobile OS shell combining verified boot, hardened memory, amnesic RAM sessions, RF isolation, and mixnet routing." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three/build/three.module.js",
+      "three/addons/": "/vendor/three/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div class="stage">
+    <aside class="desktop-intro">
+      <div class="kicker">Callidus OS Architecture · Release 0.3 · One UI 9 Edition</div>
+      <h1>One UI 9 fluidity. Privacy beyond GrapheneOS &amp; Tails.</h1>
+      <p class="lead">
+        Full One UI 9 experience — Now Brief, Now Bar, frosted-glass Edge Panel, split Quick Panel with resizable sliders, App Drawer, Local Finder, App Lock, and Device Care — engineered strictly on-device with verified A/B boot, MTE memory hardening, amnesic RAM sessions, RF isolation, and multi-hop mixnet routing.
+      </p>
+
+      <div class="quick-actions">
+        <button id="toggleThemeBtn" class="btn btn-secondary" type="button">Light Theme</button>
+        <button id="replayBootBtn" class="btn btn-secondary" type="button">Replay 3D Boot</button>
+        <button id="desktopAuditBtn" class="btn btn-secondary" type="button">Run Leak Audit</button>
+        <button id="panicWipeBtn" class="btn btn-danger" type="button">Panic Wipe</button>
+      </div>
+
+      <div class="workbench-tabs" role="tablist" aria-label="Architecture views">
+        <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="compare">Comparison</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="pillars">Maintained &amp; Improved</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="audit">Live Leak Audit</button>
+      </div>
+
+      <div id="workbenchPanel" class="workbench-panel"></div>
+
+      <div class="status-caption" id="lastActionCaption">Verified boot completed · prototype simulation (not a flashable ARM64 ROM)</div>
+    </aside>
+
+    <main class="phone-frame" id="phoneFrame" aria-label="Callidus OS Mobile Shell">
+      <!-- Authentic One UI 9 Wallpaper Layer -->
+      <div class="phone-wallpaper" id="phoneWallpaper" aria-hidden="true"></div>
+      <div class="phone-scrim" id="phoneScrim" aria-hidden="true"></div>
+
+      <!-- Galaxy Punch-Hole Camera -->
+      <div class="punch-hole" aria-hidden="true"></div>
+
+      <div class="brightness-overlay" id="brightnessOverlay" aria-hidden="true"></div>
+      <div class="torch-glow hidden" id="torchGlow" aria-hidden="true"></div>
+
+      <!-- 3D Boot Logo Reveal Overlay (Three.js PBR) -->
+      <section id="bootOverlay" class="boot-overlay" aria-label="Callidus OS Boot Sequence">
+        <div id="bootCanvasMount" class="boot-canvas-mount" aria-hidden="true"></div>
+        <div class="boot-hud">
+          <div class="boot-wordmark" id="bootWordmark">CALLIDUS <span>OS</span></div>
+          <div class="boot-subtitle" id="bootSubtitle">Verified Boot · Hardened Core</div>
+          <div class="boot-progress-track">
+            <div class="boot-progress-fill" id="bootProgressFill"></div>
+          </div>
+          <div class="boot-stage-line mono" id="bootStageLine">Stage 1/4 · BootROM SHA-256</div>
+          <button type="button" class="boot-skip-btn" id="bootSkipBtn">Tap to continue</button>
+        </div>
+      </section>
+
+      <!-- Status Bar (Left: Notifications, Right: Quick Panel) -->
+      <header class="status-bar" id="statusBar">
+        <button type="button" class="status-zone status-left" id="statusNotifTrigger" aria-label="Open Notifications">
+          <span id="statusClock" class="mono tabular">12:00</span>
+          <span id="statusNetSpeed" class="status-speed mono tabular hidden">0 KB/s</span>
+          <span id="statusAlertBadge" class="status-alert-text hidden">Alert</span>
+        </button>
+        <button type="button" class="status-zone status-right" id="statusBarBtn" aria-label="Open Quick Panel">
+          <span id="statusRouteText">3-Hop · Chaff</span>
+          <span aria-hidden="true">·</span>
+          <span id="sensorStatusText">Off</span>
+          <span aria-hidden="true">·</span>
+          <span id="batteryLevel" class="mono tabular">98%</span>
+        </button>
+      </header>
+
+      <!-- One UI 9 Lock Screen -->
+      <section id="lockScreen" class="screen lock-screen active">
+        <div class="lock-top" id="lockTop">
+          <div class="lock-date" id="lockDate">Mon, Dec 21</div>
+          <div class="lock-time tabular" id="lockTime">12:00</div>
+          <div class="lock-meta" id="lockMetaLine">Slot B (v4) · Verified · Amnesic RAM</div>
+          <div class="lock-widgets-row" id="lockWidgetsRow"></div>
+        </div>
+
+        <div class="pin-panel" id="pinPanel">
+          <div class="pin-prompt" id="pinPrompt">Enter PIN · 2468 Unlock · 9110 Duress Decoy</div>
+          <div class="pin-dots" id="pinDots" aria-live="polite">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <div class="pin-pad" id="pinPad">
+            <button type="button" data-digit="1">1</button>
+            <button type="button" data-digit="2">2</button>
+            <button type="button" data-digit="3">3</button>
+            <button type="button" data-digit="4">4</button>
+            <button type="button" data-digit="5">5</button>
+            <button type="button" data-digit="6">6</button>
+            <button type="button" data-digit="7">7</button>
+            <button type="button" data-digit="8">8</button>
+            <button type="button" data-digit="9">9</button>
+            <button type="button" data-action="clear" class="pin-fn">Clear</button>
+            <button type="button" data-digit="0">0</button>
+            <button type="button" data-action="quick" class="pin-fn pin-go">Enter</button>
+          </div>
+          <div class="alt-unlock-row" id="altUnlockRow">
+            <button type="button" class="alt-unlock-btn" id="bioUnlockBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 0 1 4 4v1"/><path d="M8 15a4 4 0 0 1 .8-2.4"/><path d="M12 7a8 8 0 0 1 8 8"/><path d="M4 15a8 8 0 0 1 5.1-7.4"/><path d="M12 15v4"/><path d="M16 19v-1"/><path d="M8 19a4 4 0 0 1 0-4"/></svg>
+              <span>Biometric</span>
+            </button>
+            <button type="button" class="alt-unlock-btn" id="hwKeyStartBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="12" r="4"/><path d="M12 12h9"/><path d="M18 12v3"/><path d="M21 12v2"/></svg>
+              <span>Security Key</span>
+            </button>
+          </div>
+          <div class="hwkey-panel hidden" id="hwKeyPanel" role="region" aria-label="Hardware key confirmation">
+            <div class="hwkey-meta">
+              <span class="hwkey-title">Touch hardware key to confirm</span>
+              <span class="mono hwkey-nonce" id="hwKeyNonce">Challenge ready</span>
+            </div>
+            <div class="hwkey-actions">
+              <button type="button" class="btn btn-secondary btn-compact" id="hwKeyCancelBtn">Cancel</button>
+              <button type="button" class="btn btn-primary btn-compact" id="hwKeyConfirmBtn">Confirm Touch</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- One UI 9 Lock Screen Bottom Bar: Corner Shortcuts + Now Bar -->
+        <div class="lock-bottom-bar">
+          <button type="button" class="lock-corner-btn" id="lockShortcutTorch" aria-label="Toggle Flashlight" title="Flashlight">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12v4z"/><line x1="6" y1="6" x2="18" y2="6"/></svg>
+          </button>
+          <div class="now-bar" id="nowBar" role="region" aria-label="Now Bar live activity">
+            <button type="button" class="now-bar-main" id="nowBarMainBtn">
+              <strong id="nowBarTitle">Shield Active</strong>
+              <small id="nowBarSub">3-Hop · Amnesic</small>
+            </button>
+            <button type="button" class="now-bar-action" id="nowBarActionBtn" aria-label="Cycle or control Now Bar">Next</button>
+          </div>
+          <button type="button" class="lock-corner-btn" id="lockShortcutCam" aria-label="Camera (checks hardware kill-switch)" title="Camera">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- One UI 9 Home Screen -->
+      <section id="homeScreen" class="screen home-screen">
+        <!-- On-Device Now Brief Card (Zero Cloud Telemetry) -->
+        <div class="now-brief-card" id="openPrivacyCard">
+          <div class="now-brief-head">
+            <div class="widget-copy">
+              <div class="brief-kicker" id="briefKicker">On-Device Now Brief</div>
+              <div class="widget-title" id="homeWidgetTitle">Shield Active</div>
+              <div class="widget-sub" id="homeShieldSummary">Amnesic · Radio cut · Epoch #1</div>
+            </div>
+            <button type="button" class="brief-manage-btn" id="briefManageBtn">Shield</button>
+          </div>
+          <div class="brief-actions" id="homeBriefActions"></div>
+        </div>
+
+        <!-- Quick Local Finder Trigger -->
+        <button type="button" class="home-finder-bar" id="homeFinderBtn" aria-label="Open Local Finder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>Finder — search apps, files &amp; contacts locally</span>
+        </button>
+
+        <div class="app-grid" id="appGrid"></div>
+
+        <div class="home-pager-row">
+          <div class="home-pager" id="homePager" role="tablist" aria-label="Home screen pages">
+            <button type="button" class="pager-btn active" data-page="0">Everyday</button>
+            <button type="button" class="pager-btn" data-page="1">Privacy &amp; System</button>
+          </div>
+          <button type="button" class="drawer-open-btn" id="openDrawerBtn" aria-label="Open All Apps Drawer">All Apps</button>
+        </div>
+
+        <nav class="dock" aria-label="Quick dock">
+          <button type="button" class="dock-btn" data-app="phone" aria-label="Phone" title="Phone"></button>
+          <button type="button" class="dock-btn" data-app="messages" aria-label="Messages" title="Messages"></button>
+          <button type="button" class="dock-btn" data-app="browser" aria-label="Browser" title="Browser"></button>
+          <button type="button" class="dock-btn" data-app="camera" aria-label="Camera" title="Camera"></button>
+        </nav>
+      </section>
+
+      <!-- Active App View (One UI 9 Viewing + Interaction Split) -->
+      <section id="appScreen" class="screen app-screen">
+        <div class="app-viewing-header">
+          <div class="app-nav-row">
+            <button id="backHomeBtn" class="back-btn" type="button">Home</button>
+            <span id="appMetaTag" class="app-meta">Isolated</span>
+          </div>
+          <h2 id="appTitle" class="app-title-large">App</h2>
+        </div>
+        <div id="appBody" class="app-body"></div>
+      </section>
+
+      <!-- One UI 9 Edge Panel Handle & Frosted Drawer -->
+      <button type="button" class="edge-handle" id="edgeHandle" aria-label="Open Edge Panel" title="Edge Panel"></button>
+      <aside id="edgePanel" class="edge-panel hidden" aria-label="One UI 9 Edge Panel">
+        <div class="edge-panel-head">
+          <strong>Edge Panel</strong>
+          <button type="button" class="edge-close-btn" id="closeEdgeBtn" aria-label="Close Edge Panel">Close</button>
+        </div>
+        <div class="edge-section-label">Quick Apps</div>
+        <div class="edge-apps-grid" id="edgeAppsList"></div>
+        <div class="edge-section-label">Instant Privacy</div>
+        <div class="edge-tools-list" id="edgeToolsList"></div>
+      </aside>
+
+      <!-- One UI 9 Split Notifications & Quick Panel -->
+      <section id="shadeOverlay" class="shade-overlay hidden" aria-label="Quick Panel and Notifications">
+        <div class="shade-top-bar">
+          <div class="shade-split-tabs" role="tablist" aria-label="Panel view">
+            <button type="button" class="shade-split-btn" id="shadeTabNotifs" role="tab" aria-selected="false">Notifications</button>
+            <button type="button" class="shade-split-btn active" id="shadeTabQuick" role="tab" aria-selected="true">Quick Panel</button>
+          </div>
+          <div class="shade-top-actions">
+            <button type="button" class="shade-icon-btn" id="shadeCustomizeBtn" aria-label="Customize Quick Panel" title="Edit layout">Edit</button>
+            <button type="button" class="shade-icon-btn" id="closeShadeBtn" aria-label="Close Panel">Done</button>
+          </div>
+        </div>
+
+        <!-- Quick Panel Pane -->
+        <div id="shadeQuickPane" class="shade-pane">
+          <div id="shadeCustomizeBar" class="shade-customize-bar hidden"></div>
+          <div class="shade-hero-tiles" id="shadeHeroTiles"></div>
+          <div class="shade-grid" id="shadeToggles"></div>
+          <div class="shade-sliders-wrap" id="shadeSlidersWrap">
+            <div class="shade-slider-card" id="brightnessCard">
+              <div class="slider-label-row">
+                <small>Brightness</small>
+                <span class="mono tabular" id="brightnessVal">95%</span>
+              </div>
+              <input type="range" id="brightnessSlider" min="25" max="100" value="95" aria-label="Screen brightness" />
+            </div>
+            <div class="shade-slider-card" id="volumeCard">
+              <div class="slider-label-row">
+                <small>Volume</small>
+                <span class="mono tabular" id="volumeVal">70%</span>
+              </div>
+              <input type="range" id="volumeSlider" min="0" max="100" value="70" aria-label="Media volume" />
+            </div>
+            <div class="shade-standalone-row">
+              <button type="button" class="shade-standalone-dark" id="shadeDarkBtn" title="Independent Dark Mode toggle (One UI 9)">
+                <strong id="shadeDarkLabel">Dark Mode</strong>
+                <small id="shadeDarkSub">On</small>
+              </button>
+              <button type="button" class="shade-standalone-dark shade-battery-btn" id="shadeBatteryBtn" title="Restricts background processes and pauses mixnet cover chaff">
+                <strong>Battery Saver</strong>
+                <small id="shadeBatterySub">Off</small>
+              </button>
+            </div>
+          </div>
+          <div class="shade-media-card" id="shadeMediaCard"></div>
+        </div>
+
+        <!-- Notifications Pane -->
+        <div id="shadeNotifsPane" class="shade-pane hidden">
+          <div id="privacyAlertsBanner" class="privacy-alert-card hidden"></div>
+          <div class="shade-notifs-head">
+            <strong>Recent Alerts</strong>
+            <button type="button" class="deny-link" id="clearNotifsBtn">Clear all</button>
+          </div>
+          <div class="shade-notifs" id="shadeNotifs"></div>
+        </div>
+      </section>
+
+      <!-- One UI 9 Frosted App Drawer -->
+      <section id="drawerOverlay" class="shade-overlay drawer-overlay hidden" aria-label="App Drawer">
+        <div class="shade-head">
+          <strong>All Apps</strong>
+          <button type="button" class="shade-icon-btn" id="closeDrawerBtn">Close</button>
+        </div>
+        <input type="search" class="text-input finder-input" id="drawerSearchInput" placeholder="Search all apps on device..." aria-label="Search apps" />
+        <div class="mini-tabs" id="drawerFilterTabs" role="tablist">
+          <button type="button" class="mini-tab-btn active" data-cat="all">All</button>
+          <button type="button" class="mini-tab-btn" data-cat="everyday">Everyday</button>
+          <button type="button" class="mini-tab-btn" data-cat="privacy">Privacy</button>
+        </div>
+        <div class="drawer-grid" id="drawerGrid"></div>
+      </section>
+
+      <!-- On-Device Local Finder -->
+      <section id="finderOverlay" class="shade-overlay hidden" aria-label="Local Finder">
+        <div class="shade-head">
+          <strong>Local Finder</strong>
+          <button type="button" class="shade-icon-btn" id="closeFinderBtn">Close</button>
+        </div>
+        <input type="search" class="text-input finder-input" id="finderSearchInput" placeholder="Search apps, contacts, files, mail, tasks..." aria-label="Search device locally" />
+        <p class="muted-note">100% offline RAM search · zero queries leave this device.</p>
+        <div class="finder-results" id="finderResults"></div>
+      </section>
+
+      <!-- One UI 9 App Lock Sheet -->
+      <section id="appLockOverlay" class="applock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
+        <div class="applock-sheet">
+          <div class="applock-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          </div>
+          <h3 id="appLockTitle">App Locked</h3>
+          <p class="muted-note" id="appLockSub">Authenticate locally to open this protected app.</p>
+          <div class="applock-pin-row">
+            <input type="password" inputmode="numeric" maxlength="4" class="text-input mono" id="appLockPinInput" placeholder="PIN (2468)" aria-label="App Lock PIN" />
+            <button type="button" class="btn btn-primary btn-compact" id="appLockPinSubmit">Unlock</button>
+          </div>
+          <div class="applock-error hidden" id="appLockError">Invalid PIN · try 2468</div>
+          <div class="applock-actions">
+            <button type="button" class="btn btn-secondary btn-compact" id="appLockCancelBtn">Cancel</button>
+            <button type="button" class="btn btn-primary btn-compact" id="appLockBioBtn">Biometric Unlock</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- One UI 9 Recents App Switcher -->
+      <section id="recentsOverlay" class="shade-overlay hidden" aria-label="Recent Apps">
+        <div class="shade-head">
+          <strong>Recent Apps</strong>
+          <button type="button" class="shade-icon-btn" id="closeRecentsBtn">Done</button>
+        </div>
+        <div class="recents-list" id="recentsList"></div>
+        <button type="button" class="btn btn-danger btn-block recents-close-all" id="recentsCloseAllBtn">Close All &amp; Scrub RAM</button>
+      </section>
+
+      <!-- One UI Navigation Bar (Gesture Pill or 3-Button toggleable in Settings) -->
+      <nav class="gesture-bar" id="gestureBar" aria-label="System navigation">
+        <button type="button" class="nav-micro" id="openShadeNavBtn" aria-label="Quick Panel">Panel</button>
+        <button type="button" class="home-indicator" id="homeBar" aria-label="Return to Home Screen"></button>
+        <button type="button" class="nav-micro" id="openRecentsBtn" aria-label="Recent Apps">Recents</button>
+      </nav>
+    </main>
+  </div>
+
+  <script src="icons.js"></script>
+  <script type="module" src="boot3d.js"></script>
+  <script src="phone-apps.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

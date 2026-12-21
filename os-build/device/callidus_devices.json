@@ -1,0 +1,82 @@
+{
+  "schema": "callidus-device-matrix-v1",
+  "note": "Build-host target specification only. Proprietary vendor firmware/blobs must be extracted from the OEM factory image on your build machine.",
+  "targets": [
+    {
+      "codename": "shiba",
+      "name": "Google Pixel 8",
+      "soc": "Google Tensor G3 (ARMv9)",
+      "kernelBranch": "android14-gs-pixel-5.15",
+      "customAvbKey": true,
+      "hardwareMte": true,
+      "strongBoxTee": true,
+      "extractionTool": "adevtool",
+      "vendorStatus": "Requires extraction from official factory image",
+      "halChecklist": [
+        "Cellular Baseband / RIL (Shannon 5300g firmware)",
+        "GPU / Vulkan (Mali-G715 Immortalis blob)",
+        "Camera ISP (Google BigOcean / LWIS HAL)",
+        "Wi-Fi & Bluetooth (Broadcom BCM4389 firmware)",
+        "Audio DSP (AoC firmware)",
+        "KeyMint / StrongBox TEE (Titan M2)"
+      ]
+    },
+    {
+      "codename": "husky",
+      "name": "Google Pixel 8 Pro",
+      "soc": "Google Tensor G3 (ARMv9)",
+      "kernelBranch": "android14-gs-pixel-5.15",
+      "customAvbKey": true,
+      "hardwareMte": true,
+      "strongBoxTee": true,
+      "extractionTool": "adevtool",
+      "vendorStatus": "Requires extraction from official factory image",
+      "halChecklist": [
+        "Cellular Baseband / RIL (Shannon 5300g firmware)",
+        "GPU / Vulkan (Mali-G715 Immortalis blob)",
+        "Camera ISP + Telephoto / Ultrawide HAL",
+        "Wi-Fi 7 & Bluetooth (BCM4398 firmware)",
+        "UWB Radio Firmware",
+        "KeyMint / StrongBox TEE (Titan M2)"
+      ]
+    },
+    {
+      "codename": "tokay",
+      "name": "Google Pixel 9",
+      "soc": "Google Tensor G4 (ARMv9)",
+      "kernelBranch": "android15-gs-pixel-6.1",
+      "customAvbKey": true,
+      "hardwareMte": true,
+      "strongBoxTee": true,
+      "extractionTool": "adevtool",
+      "vendorStatus": "Requires extraction from official factory image",
+      "halChecklist": [
+        "Cellular Baseband / RIL (Shannon 5400 firmware)",
+        "GPU / Vulkan (Mali-G715 blob)",
+        "Camera ISP HAL",
+        "Wi-Fi 7 & Bluetooth firmware",
+        "Audio DSP (AoC firmware)",
+        "KeyMint / StrongBox TEE (Titan M2)"
+      ]
+    },
+    {
+      "codename": "FP5",
+      "name": "Fairphone 5",
+      "soc": "Qualcomm QCM6490 (ARMv8.2)",
+      "kernelBranch": "android14-qcm6490-5.4",
+      "customAvbKey": true,
+      "hardwareMte": false,
+      "strongBoxTee": false,
+      "extractionTool": "extract-files.sh",
+      "vendorStatus": "Requires extraction from Fairphone OS factory image",
+      "halChecklist": [
+        "Modem / QMI RIL firmware",
+        "Adreno 643 GPU / Vulkan HAL",
+        "Spectra Camera ISP HAL",
+        "WCN6750 Wi-Fi 6E / Bluetooth firmware",
+        "Hexagon DSP audio firmware",
+        "QTEE KeyMint HAL"
+      ]
+    }
+  ]
+}

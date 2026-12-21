@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- Callidus OS local_manifest.xml blueprint for AOSP repo sync -->
+  <!-- Run on a Linux build workstation alongside AOSP android-15.0.0_rX -->
+
+  <remote name="callidus" fetch="https://github.com/LUCANCAELUM" />
+  <remote name="graphene-upstream" fetch="https://github.com/GrapheneOS" />
+
+  <!-- Device kernel & common GKI overlay (replace revision per target in callidus_devices.json) -->
+  <project path="kernel/google/shusky" name="kernel_google_shusky" remote="graphene-upstream" revision="15" />
+  <project path="device/callidus/common" name="callidus-device-common" remote="callidus" revision="main" />
+
+  <!-- Vendor extraction tooling (proprietary blobs generated locally, NEVER committed) -->
+  <project path="vendor/adevtool" name="adevtool" remote="graphene-upstream" revision="main" />
+
+  <!-- Replace with your audited hardened WebView & sandboxed compatibility layer repos -->
+  <project path="packages/apps/CallidusShell" name="Callidus-os-v2" remote="callidus" revision="main" />
+</manifest>
