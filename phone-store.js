@@ -201,7 +201,47 @@ function createPhoneData() {
       batterySaverPrevChaff: true,
       batterySaverPrevBrightness: 95,
     },
+    permissionRequests: createDefaultPermRequests(),
+    permissionLog: [
+      { id: "pl1", appName: "Anon Browser", sensor: "camera", decision: "Denied", time: "08:42", note: "Blocked by default policy" },
+      { id: "pl2", appName: "Vault Notes", sensor: "location", decision: "Denied", time: "08:40", note: "Zero-sensor isolation" },
+    ],
   };
+}
+
+function createDefaultPermRequests() {
+  return [
+    {
+      id: "pr-browser-loc",
+      appId: "anon-browser",
+      appName: "Anon Browser",
+      source: "Built-in Sandbox",
+      sensor: "location",
+      reason: "Approximate city for local search results",
+      requestedAt: "2m ago",
+      isAndroid: false,
+    },
+    {
+      id: "pr-signal-cam",
+      appId: "org.thoughtcrime.securesms",
+      appName: "Signal",
+      source: "Play Store (Sandboxed)",
+      sensor: "camera",
+      reason: "Scan contact safety-number QR code",
+      requestedAt: "5m ago",
+      isAndroid: true,
+    },
+    {
+      id: "pr-msg-mic",
+      appId: "messages",
+      appName: "Messages",
+      source: "Built-in Sandbox",
+      sensor: "mic",
+      reason: "Record encrypted ephemeral voice note",
+      requestedAt: "9m ago",
+      isAndroid: false,
+    },
+  ];
 }
 
 export function createPhoneStore() {
@@ -218,6 +258,8 @@ export function createPhoneStore() {
       data.recordings = [];
       data.photos = [];
       data.installedAndroidApps = [];
+      data.permissionRequests = [];
+      data.permissionLog = [];
       data.files = data.files.filter((f) => f.readOnly);
       data.notifications = [
         { id: `n-${crypto.randomBytes(3).toString("hex")}`, app: "Shield", title: "RAM wiped & session keys shredded", time: "Now" },
@@ -243,6 +285,8 @@ export function createPhoneStore() {
           sandboxedPlayEnabled: false,
           apkSideloadEnabled: false,
           installedAndroidApps: [],
+          permissionRequests: [],
+          permissionLog: [],
           weather: WEATHER_CITIES[data.weatherCity],
           weatherCities: Object.entries(WEATHER_CITIES).map(([id, w]) => ({ id, city: w.city })),
           notifications: [{ id: "dn1", app: "Calendar", title: "Pick up sourdough at 12:00", time: "Now" }],
@@ -263,7 +307,7 @@ export function createPhoneStore() {
   };
 }
 
-export function registerPhoneRoutes(app, { os, phoneStore, sanitizeInput, buildStatusSnapshot }) {
+export function registerPhoneRoutes(app, { os, phoneStore, sanitizeInput, buildStatusSnapshot, SANDBOX_CAP_BITS, SANDBOX_APPS }) {
   const mkId = (prefix) => `${prefix}-${crypto.randomBytes(4).toString("hex")}`;
   const nowTime = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -729,6 +773,90 @@ export function registerPhoneRoutes(app, { os, phoneStore, sanitizeInput, buildS
     if (Number.isInteger(req.body?.volume) && req.body.volume >= 0 && req.body.volume <= 100) {
       qt.volume = req.body.volume;
     }
+    res.json(buildStatusSnapshot());
+  });
+
+  app.post("/api/phone/permissions/:id/decide", (req, res) => {
+    const d = phoneStore.data();
+    const decision = String(req.body?.decision || "");
+    if (!["allow", "once", "deny"].includes(decision)) {
+      return res.status(400).json({ error: "Invalid decision (expected allow, once, or deny)" });
+    }
+    const idx = d.permissionRequests.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: "Permission request not found" });
+    const reqItem = d.permissionRequests[idx];
+    const grant = decision === "allow" || decision === "once";
+    const sensor = reqItem.sensor;
+    const hwBlocked = !os.sensors[sensor];
+
+    if (reqItem.isAndroid) {
+      const appEntry = d.installedAndroidApps.find((a) => a.id === reqItem.appId);
+      if (appEntry) appEntry.permissions[sensor] = grant;
+    } else if (SANDBOX_APPS?.has(reqItem.appId) && SANDBOX_CAP_BITS?.[sensor]) {
+      os.broker.setCapabilityBit(reqItem.appId, SANDBOX_CAP_BITS[sensor], grant);
+    }
+
+    const label = !grant
+      ? "Denied"
+      : hwBlocked
+      ? decision === "once"
+        ? "Once (Gated)"
+        : "Allowed (Gated)"
+      : decision === "once"
+      ? "Allowed once"
+      : "Allowed";
+
+    d.permissionRequests.splice(idx, 1);
+    d.permissionLog.unshift({
+      id: mkId("pl"),
+      appName: reqItem.appName,
+      sensor,
+      decision: label,
+      time: nowTime(),
+      note: !grant
+        ? "Access request denied"
+        : hwBlocked
+        ? `Global ${sensor} kill-switch blocks hardware`
+        : decision === "once"
+        ? "One-time session grant (wiped on lock)"
+        : "Granted within app sandbox",
+    });
+    os.lastAction = `${reqItem.appName} ${sensor} request: ${label}`;
+    res.json(buildStatusSnapshot());
+  });
+
+  app.post("/api/phone/permissions/revoke-sensor", (req, res) => {
+    const sensor = String(req.body?.sensor || "");
+    if (!["camera", "mic", "location"].includes(sensor)) {
+      return res.status(400).json({ error: "Unknown sensor (expected camera, mic, or location)" });
+    }
+    const d = phoneStore.data();
+    const bit = SANDBOX_CAP_BITS?.[sensor];
+    if (SANDBOX_APPS && bit) {
+      for (const appId of SANDBOX_APPS) {
+        os.broker.setCapabilityBit(appId, bit, false);
+      }
+    }
+    for (const appEntry of d.installedAndroidApps) {
+      appEntry.permissions[sensor] = false;
+    }
+    os.sensors[sensor] = false;
+    d.permissionLog.unshift({
+      id: mkId("pl"),
+      appName: "All Apps",
+      sensor,
+      decision: "Revoked All",
+      time: nowTime(),
+      note: "Global kill-switch enforced & per-app grants cleared",
+    });
+    os.lastAction = `Revoked ${sensor} from all apps and locked hardware kill-switch`;
+    res.json(buildStatusSnapshot());
+  });
+
+  app.post("/api/phone/permissions/reset-demo", (_req, res) => {
+    const d = phoneStore.data();
+    d.permissionRequests = createDefaultPermRequests();
+    os.lastAction = "Queued sample camera, microphone & location access requests for review";
     res.json(buildStatusSnapshot());
   });
 }

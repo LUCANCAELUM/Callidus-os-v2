@@ -8,3 +8,11 @@ Cargo.lock
 .idea/
 node_modules/
 dist/
+os-build/keys/
+os-build/out/
+os-build/vendor_extract/
+vendor/
+*.pem
+*.img
+*.bin
+

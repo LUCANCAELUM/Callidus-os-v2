@@ -1,25 +1,61 @@
-# Callidus OS — Target AOSP & Linux Build Blueprint
+# Callidus OS — Dedicated Linux AOSP Build Suite
 
-> **Important:** This directory contains **build-host source configurations, device manifests, and AVB signing scripts** for compiling a real Android Open Source Project (AOSP) build on a dedicated Linux workstation. No pre-compiled ARM64 kernel binaries or proprietary SoC vendor blobs are included or flashed from the browser simulator.
+> **Important:** This directory contains **turnkey Linux AOSP build scripts, hardened kernel configs, SELinux policies, board configs, and offline RSA-4096 AVB signing scripts** for compiling Callidus OS on a dedicated build workstation. Proprietary OEM vendor blobs and pre-compiled ROM binaries are **not** bundled in Git and must be extracted locally from the official factory image for your exact physical phone.
 
-## Build Workstation Requirements
-- **OS:** Ubuntu 24.04 LTS (x86_64)
-- **RAM:** 32 GB minimum (64 GB recommended for Chromium/WebView builds)
+## Workstation Requirements
+- **OS:** Ubuntu 24.04 LTS (64-bit Linux)
+- **RAM:** 32 GB minimum (64 GB recommended)
 - **Storage:** 350+ GB free NVMe SSD
-- **Tools:** `repo`, `git`, `python3`, `clang`, `openssl`, `avbtool`, `adb`, `fastboot`
-- **Target Hardware:** Unlocked-bootloader ARM64 device supporting custom `avb_custom_key` verified boot (see `device/callidus_devices.json`)
+- **Hardware:** Unlocked-bootloader ARM64 phone supporting custom `avb_custom_key` (`shiba`, `husky`, `tokay`, or `FP5`) + USB data cable
 
-## Files in This Blueprint
-- `device/callidus_devices.json` — Target SoC/device matrix, kernel branches, and proprietary vendor HAL/blob checklist
-- `kernel/callidus_hardened_arm64.config` — Hardened Linux ARM64 kernel config fragment (MTE, BTI, PAC, zero-on-alloc/free, dm-verity, lockdown LSM, loadable modules disabled)
-- `aosp/local_manifest.xml` — AOSP `repo` local manifest blueprint
-- `aosp/callidus_product.mk` — Read-only `erofs` partition layout, SELinux enforcing, and hardened allocator product makefile
-- `bootloader/avb_sign.sh` — RSA-4096 AVB root-of-trust key generation, `vbmeta.img` signing, `avb_pkmd.bin` creation, and hardware bootloader re-locking workflow
+## Step-by-Step Build & Flash Workflow
 
-## High-Level Build Flow (Linux Host)
-1. Sync AOSP + `aosp/local_manifest.xml` with `repo init` & `repo sync -j$(nproc)`.
-2. Extract proprietary vendor drivers/firmware from the official signed factory image for your exact device build using `adevtool` or `extract-files.sh`.
-3. Merge `kernel/callidus_hardened_arm64.config` into the device GKI/kernel defconfig and build signed boot images.
-4. Build the target (`lunch callidus_<device>-user && m target-files-package`).
-5. Run `bootloader/avb_sign.sh <device> <target_files.zip>` to sign images with your own offline RSA-4096 AVB key.
-6. Flash `avb_pkmd.bin` with `fastboot flash avb_custom_key avb_pkmd.bin` and lock the bootloader (`fastboot flashing lock`).
+From inside `os-build/`:
+
+```bash
+# 0. Verify workstation RAM, disk, CPU cores, and required host tools
+make preflight
+
+# 1. Sync AOSP source tree & install Callidus overlays + kernel config
+make sync TARGET=shiba
+
+# 2. Extract proprietary vendor drivers/firmware locally from an official OEM factory image
+#    (Optionally set EXPECTED_SHA256=<sha256> to enforce digest verification)
+make vendor TARGET=shiba FACTORY_ZIP=/path/to/official-factory-image.zip
+
+# 3. Merge hardened ARM64 kernel config & build target-files-package + images
+make build TARGET=shiba
+
+# 4. Generate offline RSA-4096 AVB root key, sign vbmeta chain & verify locally (safe dry mode)
+make sign TARGET=shiba
+
+# 5. Connect unlocked phone in bootloader/fastboot mode, flash & optionally re-lock
+make flash TARGET=shiba
+```
+
+## Directory Contents
+```text
+os-build/
+├── Makefile                            # One-command build orchestrator
+├── device/callidus_devices.json        # Device matrix & proprietary HAL/blob checklist
+├── kernel/callidus_hardened_arm64.config # Hardened ARM64 Linux kernel config fragment
+├── aosp/
+│   ├── local_manifest.xml              # AOSP repo local manifest
+│   ├── callidus_product.mk             # Read-only EROFS & hardened system properties
+│   ├── BoardConfigCallidus.mk          # A/B updates, AVB 2.0 & kernel cmdline hardening
+│   └── callidus_sepolicy.te            # Starter SELinux enforcing domain isolation policy
+├── bootloader/
+│   └── avb_sign.sh                     # Offline RSA-4096 AVB key & vbmeta signer
+└── scripts/
+    ├── 00_preflight_host.sh            # Host RAM/disk/tool validator
+    ├── 01_sync_aosp.sh                 # AOSP sync & overlay installer
+    ├── 02_extract_vendor_blobs.sh      # OEM factory image SHA-256 check & blob extractor
+    ├── 03_build_kernel_and_rom.sh      # Kernel config merge & AOSP ROM build
+    └── 04_sign_and_flash.sh            # Safe AVB signing & interactive fastboot flasher
+```
+
+## Safety Notes
+- **Back up your keys:** Store `~/callidus-aosp/keys/<target>/avb.pem` offline. Losing it prevents signing future updates for your locked device.
+- **Never commit `vendor/` or `keys/`:** Add both to `.gitignore` on your build workstation.
+- **Verify boot before locking:** Only type `LOCK` in `04_sign_and_flash.sh` after verifying the signed images boot cleanly on your hardware.
+- **Check scripts anytime:** Run `make verify-scripts` to run `bash -n` and JSON validation.

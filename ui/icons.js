@@ -30,4 +30,5 @@ window.CALLIDUS_ICONS = {
   playstore: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/><path d="M5 3l9 9-9 9"/></svg>',
   apk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
   android: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="12" height="9" rx="2"/><path d="M8 10a4 4 0 0 1 8 0"/><path d="M9 5l1.2 1.5M15 5l-1.2 1.5"/><circle cx="10" cy="8.5" r="0.6" fill="currentColor"/><circle cx="14" cy="8.5" r="0.6" fill="currentColor"/></svg>',
+  permissions: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="10" r="2.2"/><path d="M9.5 15.5a2.8 2.8 0 0 1 5 0"/></svg>',
 };

@@ -40,6 +40,7 @@ const HOME_PAGES_BASE = [
 const BUILTIN_APPS = HOME_PAGES_BASE.flatMap((p) => p.apps).concat([
   { id: "browser", label: "Browser", cat: "everyday" },
   { id: "playstore", label: "Play Store", cat: "android" },
+  { id: "permissions", label: "Permissions", cat: "privacy" },
 ]);
 
 const APP_LABELS = Object.fromEntries(BUILTIN_APPS.map((a) => [a.id, a.label]));
@@ -119,6 +120,7 @@ let selectedBuildTarget = "shiba";
 let selectedBuildFileId = "kernel-config";
 let cachedPlatformArtifacts = null;
 let lastAvbPreview = null;
+let permTab = "requests";
 
 async function apiRequest(url, options = {}) {
   const res = await fetch(url, {
@@ -393,10 +395,13 @@ function renderNowBrief() {
   const eventsCount = (osState.phone?.events || []).length;
   const tasksOpen = (osState.phone?.tasks || []).filter((t) => !t.done).length;
   const androidCount = getInstalledAndroidApps().length;
+  const pendingPerms = (osState.phone?.permissionRequests || []).length;
 
   const chips = [
     [weather?.temp !== undefined ? `${weather.temp}° ${weather.city}` : "Weather", () => openApp("weather")],
-    [`${eventsCount} Events · ${tasksOpen} Tasks`, () => openApp(tasksOpen ? "tasks" : "calendar")],
+    pendingPerms
+      ? [`${pendingPerms} Perm Requests`, () => { permTab = "requests"; openApp("permissions"); }]
+      : [`${eventsCount} Events · ${tasksOpen} Tasks`, () => openApp(tasksOpen ? "tasks" : "calendar")],
     [`Play Store (${androidCount})`, () => openApp("playstore")],
   ];
   if (alerts.length) {
@@ -515,7 +520,7 @@ function renderEdgePanel() {
   clearNode(appsList);
   clearNode(toolsList);
 
-  const pinnedIds = ["shield", "playstore", "browser", "vault", "sanitizer", "calculator"];
+  const pinnedIds = ["shield", "permissions", "playstore", "browser", "vault", "sanitizer"];
   pinnedIds.forEach((id) => {
     const meta = BUILTIN_APPS.find((a) => a.id === id);
     if (!meta) return;
@@ -811,6 +816,7 @@ function renderFinderResults() {
     ["Privacy & App Lock", "applock"],
     ["Play Store & APK", "play"],
     ["Device Care", "care"],
+    ["Linux Kernel Config", "kernel"],
     ["About Callidus OS", "about"],
   ];
   settingsKeywords.forEach(([label, view]) => {
@@ -1081,6 +1087,7 @@ function renderSettingsApp(body, titleEl, metaEl) {
       ["Play Store & APK", "Sandboxed GMS & APK sideloading", "play", "playstore"],
       ["Connections & RF", "Baseband firewall & mixnet routing", "connections", "radios"],
       ["Device Care", "RAM quarantine, slot health & audit", "care", "memory"],
+      ["Linux Kernel Config", "CPU governor, LSM hooks & sysctl flags", "kernel", "terminal"],
       ["About Callidus OS", "Attestation digest & 3D boot reveal", "about", "settings"],
     ];
 
@@ -1283,7 +1290,15 @@ function renderSettingsApp(body, titleEl, metaEl) {
     shieldBtn.type = "button";
     shieldBtn.style.marginTop = "8px";
     shieldBtn.onclick = () => openApp("shield");
-    info.appendChild(shieldBtn);
+    const pendingCount = (osState.phone?.permissionRequests || []).length;
+    const permBtn = el("button", "btn btn-secondary btn-block", pendingCount ? `Permissions Manager (${pendingCount} pending)` : "Open Permissions Manager");
+    permBtn.type = "button";
+    permBtn.style.marginTop = "8px";
+    permBtn.onclick = () => {
+      permTab = "requests";
+      openApp("permissions");
+    };
+    info.append(shieldBtn, permBtn);
     body.appendChild(info);
 
     const lockBlock = el("div", "section-block");
@@ -1417,6 +1432,116 @@ function renderSettingsApp(body, titleEl, metaEl) {
     return;
   }
 
+  if (settingsView === "kernel") {
+    titleEl.textContent = "Linux Kernel";
+    const kc = osState.kernelConfig;
+    if (!kc) {
+      body.appendChild(el("p", "muted-note", "Kernel configuration unavailable."));
+      return;
+    }
+
+    // 1. CPU Governor Profile
+    const govBlock = el("div", "section-block");
+    govBlock.appendChild(el("div", "section-title", "CPU Governor Profile"));
+    const curGov = kc.availableGovernors?.[kc.governor];
+    govBlock.appendChild(el("p", "muted-note", curGov ? `${curGov.label}: ${curGov.note}` : kc.governor));
+    const govGrid = el("div", "cmd-chips");
+    govGrid.style.marginTop = "10px";
+    Object.keys(kc.availableGovernors || {}).forEach((govKey) => {
+      const btn = el("button", `cmd-chip${kc.governor === govKey ? " active" : ""}`, govKey);
+      btn.type = "button";
+      if (kc.governor === govKey) {
+        btn.style.borderColor = "var(--accent)";
+        btn.style.color = "var(--accent)";
+      }
+      btn.onclick = async () => {
+        applyState(
+          await apiRequest("/api/kernel/governor", {
+            method: "POST",
+            body: JSON.stringify({ governor: govKey }),
+          })
+        );
+        openApp("settings", true);
+      };
+      govGrid.appendChild(btn);
+    });
+    govBlock.appendChild(govGrid);
+    if (osState.phone?.quickToggles?.batterySaver && kc.governor !== "powersave") {
+      const hint = el("p", "muted-note", "Battery Saver is active — switching to powersave reduces clock draw further.");
+      hint.style.marginTop = "8px";
+      govBlock.appendChild(hint);
+    }
+    body.appendChild(govBlock);
+
+    // 2. LSM Security Hooks (SELinux / AppArmor / Lockdown / Yama / Landlock)
+    const lsmBlock = el("div", "section-block");
+    lsmBlock.appendChild(el("div", "section-title", "LSM Security Hooks"));
+    (kc.lsms || []).forEach((lsm) => {
+      const row = el("div", "row");
+      const lbl = el("div", "row-label");
+      lbl.append(el("span", "", lsm.label), el("small", "", lsm.note));
+      const sel = el("select");
+      sel.style.width = "132px";
+      (lsm.allowedModes || [lsm.mode]).forEach((m) => {
+        const opt = el("option", "", m);
+        opt.value = m;
+        if (m === lsm.mode) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.onchange = async () => {
+        applyState(
+          await apiRequest("/api/kernel/lsm", {
+            method: "POST",
+            body: JSON.stringify({ lsm: lsm.id, mode: sel.value }),
+          })
+        );
+        openApp("settings", true);
+      };
+      row.append(lbl, sel);
+      lsmBlock.appendChild(row);
+    });
+    body.appendChild(lsmBlock);
+
+    // 3. Hardening Sysctl Flags
+    const sysctlList = kc.sysctl || [];
+    const hardenedCount = sysctlList.filter((s) => s.value === s.hardened).length;
+    const sysBlock = el("div", "section-block");
+    sysBlock.appendChild(el("div", "section-title", `Kernel Hardening Sysctl (${hardenedCount}/${sysctlList.length})`));
+    sysctlList.forEach((s) => {
+      const isHard = s.value === s.hardened;
+      const row = el("div", "row");
+      const lbl = el("div", "row-label");
+      const keySpan = el("span", "mono", s.key);
+      keySpan.style.fontSize = "10.5px";
+      lbl.append(keySpan, el("small", "", s.label));
+      const btn = el("button", `toggle-btn ${isHard ? "safe" : "warn"}`, `${s.value} · ${isHard ? "Hardened" : "Relaxed"}`);
+      btn.type = "button";
+      btn.style.whiteSpace = "nowrap";
+      btn.onclick = async () => {
+        applyState(
+          await apiRequest("/api/kernel/sysctl", {
+            method: "POST",
+            body: JSON.stringify({ key: s.key, value: isHard ? s.relaxed : s.hardened }),
+          })
+        );
+        openApp("settings", true);
+      };
+      row.append(lbl, btn);
+      sysBlock.appendChild(row);
+    });
+    body.appendChild(sysBlock);
+
+    const buildBtn = el("button", "btn btn-secondary btn-block", "Inspect Target Kernel Config (os-build)");
+    buildBtn.type = "button";
+    buildBtn.onclick = () => {
+      memTab = "build";
+      selectedBuildFileId = "kernel-config";
+      openApp("memory");
+    };
+    body.appendChild(buildBtn);
+    return;
+  }
+
   if (settingsView === "about") {
     titleEl.textContent = "About OS";
     const block = el("div", "section-block");
@@ -1431,6 +1556,239 @@ function renderSettingsApp(body, titleEl, metaEl) {
     block.appendChild(replay);
     body.appendChild(block);
   }
+}
+
+function renderPermissionsManager(body, titleEl, metaEl) {
+  const requests = osState.phone?.permissionRequests || [];
+  const log = osState.phone?.permissionLog || [];
+  const androidApps = getInstalledAndroidApps();
+  const sandboxApps = osState.appCapabilities || [];
+
+  titleEl.textContent = "Permissions";
+  metaEl.textContent = requests.length ? `${requests.length} Pending` : "All Clear";
+
+  const sensorMeta = [
+    ["camera", "Camera"],
+    ["mic", "Microphone"],
+    ["location", "Location"],
+  ];
+
+  // 3-Column Sensor Summary Tiles (with HW kill-switch toggle + Revoke All)
+  const summaryGrid = el("div", "perm-summary-grid");
+  sensorMeta.forEach(([key, label]) => {
+    const hwOn = Boolean(osState.sensors[key]);
+    const grantedCount =
+      sandboxApps.filter((a) => a[key]).length +
+      androidApps.filter((a) => a.permissions?.[key]).length;
+
+    const tile = el("div", "perm-summary-tile");
+    tile.appendChild(el("strong", "", label));
+    const pill = el("button", `perm-hw-pill${hwOn ? " open" : ""}`, hwOn ? "HW Open" : "HW Cut");
+    pill.type = "button";
+    pill.title = `Toggle global ${label} hardware kill-switch`;
+    pill.onclick = async () => {
+      applyState(await apiRequest(`/api/sensors/${key}/toggle`, { method: "POST" }));
+      openApp("permissions", true);
+    };
+    tile.appendChild(pill);
+    tile.appendChild(el("small", "", `${grantedCount} app${grantedCount === 1 ? "" : "s"}`));
+
+    if (grantedCount > 0 || hwOn) {
+      const rev = el("button", "deny-link", "Revoke all");
+      rev.type = "button";
+      rev.style.fontSize = "10px";
+      rev.onclick = async () => {
+        applyState(
+          await apiRequest("/api/phone/permissions/revoke-sensor", {
+            method: "POST",
+            body: JSON.stringify({ sensor: key }),
+          })
+        );
+        openApp("permissions", true);
+      };
+      tile.appendChild(rev);
+    }
+    summaryGrid.appendChild(tile);
+  });
+  body.appendChild(summaryGrid);
+
+  // Filter Tabs: Requests, Camera, Mic, Location, History
+  const tabBar = el("div", "mini-tabs");
+  tabBar.setAttribute("role", "tablist");
+  [
+    ["requests", `Requests (${requests.length})`],
+    ["camera", "Camera"],
+    ["mic", "Mic"],
+    ["location", "Location"],
+    ["history", "History"],
+  ].forEach(([id, label]) => {
+    const btn = el("button", `mini-tab-btn${permTab === id ? " active" : ""}`, label);
+    btn.type = "button";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(permTab === id));
+    btn.onclick = () => {
+      permTab = id;
+      openApp("permissions", true);
+    };
+    tabBar.appendChild(btn);
+  });
+  body.appendChild(tabBar);
+
+  // Requests Queue View
+  if (permTab === "requests") {
+    if (!requests.length) {
+      const empty = el("div", "section-block");
+      empty.appendChild(el("div", "section-title", "No Pending Access Requests"));
+      empty.appendChild(el("p", "muted-note", "Every camera, microphone, and location prompt has been reviewed. Global hardware kill-switches remain strictly enforced."));
+      const resetBtn = el("button", "btn btn-secondary btn-block", "Simulate Sample Access Requests");
+      resetBtn.type = "button";
+      resetBtn.style.marginTop = "10px";
+      resetBtn.onclick = async () => {
+        applyState(await apiRequest("/api/phone/permissions/reset-demo", { method: "POST" }));
+        openApp("permissions", true);
+      };
+      empty.appendChild(resetBtn);
+      body.appendChild(empty);
+      return;
+    }
+
+    requests.forEach((reqItem) => {
+      const card = el("div", "perm-req-card");
+      const head = el("div", "perm-req-head");
+      const nameWrap = el("div");
+      nameWrap.append(
+        el("strong", "", reqItem.appName),
+        el("div", "muted-note", `${reqItem.source} · ${reqItem.requestedAt}`)
+      );
+      const sensorLabel = reqItem.sensor === "mic" ? "Microphone" : reqItem.sensor;
+      head.append(nameWrap, el("span", "perm-req-sensor", sensorLabel));
+      card.appendChild(head);
+      card.appendChild(el("p", "muted-note", reqItem.reason));
+
+      if (!osState.sensors[reqItem.sensor]) {
+        card.appendChild(
+          el("div", "android-banner-shield", `Hardware ${sensorLabel} kill-switch is OFF — grants stay gated until you open it.`)
+        );
+      }
+
+      const actions = el("div", "perm-req-actions");
+      [
+        ["Deny", "deny", "btn btn-danger btn-compact"],
+        ["Once", "once", "btn btn-secondary btn-compact"],
+        ["Allow", "allow", "btn btn-primary btn-compact"],
+      ].forEach(([lbl, decision, cls]) => {
+        const b = el("button", cls, lbl);
+        b.type = "button";
+        b.onclick = async () => {
+          triggerHaptic(decision === "deny" ? 12 : 8);
+          applyState(
+            await apiRequest(`/api/phone/permissions/${encodeURIComponent(reqItem.id)}/decide`, {
+              method: "POST",
+              body: JSON.stringify({ decision }),
+            })
+          );
+          openApp("permissions", true);
+        };
+        actions.appendChild(b);
+      });
+      card.appendChild(actions);
+      body.appendChild(card);
+    });
+    return;
+  }
+
+  // Per-Sensor App Access List (Camera / Mic / Location)
+  if (["camera", "mic", "location"].includes(permTab)) {
+    const sensorKey = permTab;
+    const sensorTitle = sensorKey === "mic" ? "Microphone" : sensorKey === "camera" ? "Camera" : "Location";
+    const hwOn = Boolean(osState.sensors[sensorKey]);
+
+    const hwBlock = el("div", "section-block");
+    hwBlock.appendChild(
+      makeToggleRow(
+        `Global ${sensorTitle} Kill-Switch`,
+        "Hardware upper bound across all apps",
+        hwOn,
+        "HW Open",
+        "HW Cut",
+        false,
+        async () => {
+          applyState(await apiRequest(`/api/sensors/${sensorKey}/toggle`, { method: "POST" }));
+          openApp("permissions", true);
+        }
+      )
+    );
+    body.appendChild(hwBlock);
+
+    const listBlock = el("div", "section-block");
+    listBlock.appendChild(el("div", "section-title", `Per-App ${sensorTitle} Access`));
+
+    sandboxApps.forEach((appCap) => {
+      const allowed = Boolean(appCap[sensorKey]);
+      const stateText = allowed ? (hwOn ? "Allowed" : "Gated") : "Blocked";
+      const row = el("div", "row");
+      const lbl = el("div", "row-label");
+      lbl.append(el("span", "", appCap.label), el("small", "", `Built-in Sandbox · ${appCap.domain}`));
+      const btn = el("button", `toggle-btn ${allowed ? (hwOn ? "warn" : "") : "safe"}`, stateText);
+      btn.type = "button";
+      btn.onclick = async () => {
+        applyState(
+          await apiRequest("/api/capabilities/toggle", {
+            method: "POST",
+            body: JSON.stringify({ appId: appCap.appId, capability: sensorKey }),
+          })
+        );
+        openApp("permissions", true);
+      };
+      row.append(lbl, btn);
+      listBlock.appendChild(row);
+    });
+
+    androidApps.forEach((appEntry) => {
+      const allowed = Boolean(appEntry.permissions?.[sensorKey]);
+      const stateText = allowed ? (hwOn ? "Allowed" : "Gated") : "Blocked";
+      const row = el("div", "row");
+      const lbl = el("div", "row-label");
+      lbl.append(el("span", "", appEntry.name), el("small", "", `${appEntry.source}${appEntry.signed ? "" : " · Unsigned"}`));
+      const btn = el("button", `toggle-btn ${allowed ? (hwOn ? "warn" : "") : "safe"}`, stateText);
+      btn.type = "button";
+      btn.onclick = async () => {
+        applyState(
+          await apiRequest(`/api/phone/android-app/${encodeURIComponent(appEntry.id)}/perm`, {
+            method: "POST",
+            body: JSON.stringify({ perm: sensorKey }),
+          })
+        );
+        openApp("permissions", true);
+      };
+      row.append(lbl, btn);
+      listBlock.appendChild(row);
+    });
+
+    body.appendChild(listBlock);
+    return;
+  }
+
+  // History Audit Log View
+  const histBlock = el("div", "section-block");
+  histBlock.appendChild(el("div", "section-title", "Session Access Decision Log"));
+  if (!log.length) {
+    histBlock.appendChild(el("p", "muted-note", "No permission decisions recorded in this volatile session."));
+  } else {
+    log.forEach((item) => {
+      const row = el("div", "perm-history-row");
+      const copy = el("div");
+      const sLabel = item.sensor === "mic" ? "Microphone" : item.sensor;
+      copy.append(
+        el("strong", "", `${item.appName} · ${sLabel}`),
+        el("small", "", `${item.time} · ${item.note}`)
+      );
+      const decCls = /denied|revoked/i.test(item.decision) ? "denied" : /allow|once/i.test(item.decision) ? "allowed" : "";
+      row.append(copy, el("span", `perm-decision-tag${decCls ? ` ${decCls}` : ""}`, item.decision));
+      histBlock.appendChild(row);
+    });
+  }
+  body.appendChild(histBlock);
 }
 
 function openApp(appId, bypassLock = false) {
@@ -1467,9 +1825,24 @@ function openApp(appId, bypassLock = false) {
     return;
   }
 
+  if (appId === "permissions") {
+    renderPermissionsManager(body, titleEl, metaEl);
+    showScreen("appScreen");
+    return;
+  }
+
   if (appId === "shield") {
     titleEl.textContent = "Privacy Shield";
     metaEl.textContent = `Epoch #${osState.epoch}`;
+
+    const pendingCount = (osState.phone?.permissionRequests || []).length;
+    const openPermMgr = el("button", "btn btn-secondary btn-block", pendingCount ? `Review ${pendingCount} Access Request(s) →` : "Open Permissions Manager →");
+    openPermMgr.type = "button";
+    openPermMgr.onclick = () => {
+      permTab = "requests";
+      openApp("permissions", true);
+    };
+    body.appendChild(openPermMgr);
 
     const tabBar = el("div", "shield-tabs");
     tabBar.setAttribute("role", "tablist");
@@ -2046,7 +2419,7 @@ function openApp(appId, bypassLock = false) {
       out.textContent = res.output;
     };
 
-    ["status", "audit", "rotate", "probe-ipc", "probe-mem", "compare", "help"].forEach((cmd) => {
+    ["status", "kernel", "audit", "rotate", "probe-ipc", "probe-mem", "compare", "help"].forEach((cmd) => {
       const btn = el("button", "cmd-chip", cmd);
       btn.type = "button";
       btn.onclick = () => runCmd(cmd);

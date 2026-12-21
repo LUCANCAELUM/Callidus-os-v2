@@ -648,8 +648,55 @@ function createOsState() {
       autoStripMetadata: true,
     },
     identity: deriveIdentity("anon-browser", 1),
+    kernelConfig: createDefaultKernelConfig(),
     lastAction: "Verified boot completed (4/4 stages)",
     wipeEvents: 0,
+  };
+}
+
+const KERNEL_GOVERNORS = {
+  schedutil: { label: "schedutil", note: "Balanced scheduler-driven DVFS scaling (default)" },
+  powersave: { label: "powersave", note: "Lowest frequency floor for maximum battery life" },
+  conservative: { label: "conservative", note: "Gradual frequency ramp-up to limit thermal spikes" },
+  performance: { label: "performance", note: "Maximum clock speeds for low-latency bursts" },
+};
+
+const KERNEL_LSM_MODES = {
+  selinux: ["enforcing", "permissive"],
+  apparmor: ["disabled", "complain", "enforcing"],
+  lockdown: ["confidentiality", "integrity", "none"],
+  yama: ["ptrace_scope=2", "ptrace_scope=1", "ptrace_scope=3"],
+  landlock: ["enforcing", "disabled"],
+};
+
+const KERNEL_SYSCTL_DEFS = [
+  { key: "kernel.kptr_restrict", label: "Hide kernel symbol addresses", hardened: 2, relaxed: 0 },
+  { key: "kernel.dmesg_restrict", label: "Restrict dmesg ring buffer", hardened: 1, relaxed: 0 },
+  { key: "kernel.unprivileged_bpf_disabled", label: "Block unprivileged eBPF", hardened: 1, relaxed: 0 },
+  { key: "kernel.io_uring_disabled", label: "Disable io_uring interface", hardened: 2, relaxed: 0 },
+  { key: "kernel.randomize_va_space", label: "Full ASLR entropy", hardened: 2, relaxed: 1 },
+  { key: "kernel.kexec_load_disabled", label: "Block runtime kexec swap", hardened: 1, relaxed: 0 },
+  { key: "vm.mmap_rnd_bits", label: "ARM64 mmap ASLR bits", hardened: 32, relaxed: 18 },
+  { key: "net.ipv4.conf.all.rp_filter", label: "Strict reverse-path filter", hardened: 1, relaxed: 0 },
+  { key: "fs.protected_symlinks", label: "Protect symlink traversal", hardened: 1, relaxed: 0 },
+  { key: "fs.suid_dumpable", label: "Block SUID core dumps", hardened: 0, relaxed: 1 },
+];
+
+function createDefaultKernelConfig() {
+  return {
+    governor: "schedutil",
+    availableGovernors: KERNEL_GOVERNORS,
+    lsms: [
+      { id: "selinux", label: "SELinux", mode: "enforcing", safeMode: "enforcing", note: "Mandatory Access Control for Android domains & device nodes" },
+      { id: "apparmor", label: "AppArmor", mode: "disabled", safeMode: "enforcing", note: "Optional profile-based LSM for Linux container workloads" },
+      { id: "lockdown", label: "Lockdown LSM", mode: "confidentiality", safeMode: "confidentiality", note: "Blocks raw /dev/mem, kexec, and unsigned kernel reads" },
+      { id: "yama", label: "Yama ptrace", mode: "ptrace_scope=2", safeMode: "ptrace_scope=2", note: "Restricts process attachment to privileged tracers" },
+      { id: "landlock", label: "Landlock", mode: "enforcing", safeMode: "enforcing", note: "Unprivileged filesystem sandboxing for sandboxed workers" },
+    ],
+    sysctl: KERNEL_SYSCTL_DEFS.map((def) => ({
+      ...def,
+      value: def.hardened,
+    })),
   };
 }
 
@@ -781,6 +828,12 @@ function buildStatusSnapshot() {
     })),
     processes: os.broker.listProcesses(),
     phone: phoneStore.snapshot(os.persona),
+    kernelConfig: {
+      governor: os.kernelConfig.governor,
+      availableGovernors: os.kernelConfig.availableGovernors,
+      lsms: os.kernelConfig.lsms.map((l) => ({ ...l, allowedModes: KERNEL_LSM_MODES[l.id] || [l.mode] })),
+      sysctl: os.kernelConfig.sysctl.map((s) => ({ ...s })),
+    },
     lastAction: os.lastAction,
     wipeEvents: os.wipeEvents,
     comparison: buildComparisonMatrix(),
@@ -889,8 +942,20 @@ function runCliCommand(rawCmd) {
       "  rotate      Rotate synthetic MAC, device ID & all app circuits",
       "  probe-ipc   Test capability-broker cross-domain isolation",
       "  probe-mem   Trigger MTE tag & canary exploit simulation",
+      "  kernel      Inspect CPU governor, LSM hooks & hardening sysctl flags",
       "  compare     Show GrapheneOS vs Tails OS advantage summary",
       "  wipe        Execute panic crypto-shred & quarantine scrub",
+    ].join("\n");
+  }
+  if (cmd === "kernel") {
+    const kc = os.kernelConfig;
+    const hardCount = kc.sysctl.filter((s) => s.value === s.hardened).length;
+    return [
+      "$ callidus-ctl kernel",
+      `[CPU GOV]  ${kc.governor} (${kc.availableGovernors[kc.governor]?.note || ""})`,
+      "[LSM]      " + kc.lsms.map((l) => `${l.id}=${l.mode}`).join(" · "),
+      `[SYSCTL]   ${hardCount}/${kc.sysctl.length} hardened`,
+      ...kc.sysctl.map((s) => `  ${s.key} = ${s.value}${s.value === s.hardened ? " (hardened)" : " (relaxed)"}`),
     ].join("\n");
   }
   if (cmd === "audit") {
@@ -1254,14 +1319,64 @@ app.post("/api/lock", (_req, res) => {
   res.json(buildStatusSnapshot());
 });
 
+app.post("/api/kernel/governor", (req, res) => {
+  const gov = String(req.body?.governor || "");
+  if (!Object.hasOwn(KERNEL_GOVERNORS, gov)) {
+    return res.status(400).json({ error: "Unsupported CPU governor profile" });
+  }
+  os.kernelConfig.governor = gov;
+  os.lastAction = `CPU governor profile set to ${gov}`;
+  res.json(buildStatusSnapshot());
+});
+
+app.post("/api/kernel/lsm", (req, res) => {
+  const lsmId = String(req.body?.lsm || "");
+  const mode = String(req.body?.mode || "");
+  const target = os.kernelConfig.lsms.find((l) => l.id === lsmId);
+  if (!target || !(KERNEL_LSM_MODES[lsmId] || []).includes(mode)) {
+    return res.status(400).json({ error: "Invalid LSM hook or mode" });
+  }
+  target.mode = mode;
+  os.lastAction = `LSM ${target.label} switched to ${mode}`;
+  res.json(buildStatusSnapshot());
+});
+
+app.post("/api/kernel/sysctl", (req, res) => {
+  const key = String(req.body?.key || "");
+  const entry = os.kernelConfig.sysctl.find((s) => s.key === key);
+  if (!entry) return res.status(404).json({ error: "Unknown sysctl parameter" });
+  const nextVal = Number(req.body?.value);
+  if (nextVal !== entry.hardened && nextVal !== entry.relaxed) {
+    return res.status(400).json({ error: `Value must be ${entry.hardened} (hardened) or ${entry.relaxed} (relaxed)` });
+  }
+  entry.value = nextVal;
+  os.lastAction = `sysctl ${entry.key} = ${entry.value}`;
+  res.json(buildStatusSnapshot());
+});
+
 const phoneStore = createPhoneStore();
-registerPhoneRoutes(app, { os, phoneStore, sanitizeInput, buildStatusSnapshot });
+registerPhoneRoutes(app, {
+  os,
+  phoneStore,
+  sanitizeInput,
+  buildStatusSnapshot,
+  SANDBOX_CAP_BITS,
+  SANDBOX_APPS,
+});
 
 const ALLOWED_BUILD_FILES = [
+  { id: "makefile", label: "Build Makefile", relPath: "Makefile" },
   { id: "kernel-config", label: "Kernel Config", relPath: "kernel/callidus_hardened_arm64.config" },
-  { id: "local-manifest", label: "AOSP Manifest", relPath: "aosp/local_manifest.xml" },
+  { id: "board-mk", label: "BoardConfig", relPath: "aosp/BoardConfigCallidus.mk" },
   { id: "product-mk", label: "Product Makefile", relPath: "aosp/callidus_product.mk" },
+  { id: "sepolicy", label: "SELinux Policy", relPath: "aosp/callidus_sepolicy.te" },
+  { id: "local-manifest", label: "AOSP Manifest", relPath: "aosp/local_manifest.xml" },
   { id: "avb-sign", label: "AVB Sign Script", relPath: "bootloader/avb_sign.sh" },
+  { id: "s0-preflight", label: "00 Preflight", relPath: "scripts/00_preflight_host.sh" },
+  { id: "s1-sync", label: "01 Sync AOSP", relPath: "scripts/01_sync_aosp.sh" },
+  { id: "s2-vendor", label: "02 Vendor Blobs", relPath: "scripts/02_extract_vendor_blobs.sh" },
+  { id: "s3-build", label: "03 Build ROM", relPath: "scripts/03_build_kernel_and_rom.sh" },
+  { id: "s4-flash", label: "04 Sign & Flash", relPath: "scripts/04_sign_and_flash.sh" },
 ];
 
 app.get("/api/platform/artifacts", (_req, res) => {
