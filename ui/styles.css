@@ -2851,6 +2851,254 @@ textarea.mono {
     height: min(790px, 90vh);
   }
   .pillar-grid { grid-template-columns: 1fr; }
+/* Dynamic Material Color Harmony & Wallpapers */
+.harmony-picker-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wallpaper-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.wallpaper-tile {
+  position: relative;
+  border-radius: 12px;
+  height: 68px;
+  cursor: pointer;
+  border: 2px solid transparent;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 4px 6px;
+  background-size: cover;
+  background-position: center;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+.wallpaper-tile:hover {
+  transform: translateY(-2px);
+}
+.wallpaper-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 12px var(--accent-soft);
+}
+.wallpaper-tile-title {
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+}
+.harmony-palettes-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.palette-chip {
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.15s ease;
+}
+.palette-chip:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+.palette-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.palette-dots {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.palette-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.2);
+}
+.palette-chip-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+/* Interactive Tor & I2P Circuit Graph */
+.circuit-graph-card {
+  background: #050811;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.circuit-topo-svg {
+  width: 100%;
+  height: 130px;
+  overflow: visible;
+}
+.circuit-node-dot {
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), fill 0.2s ease;
+  cursor: pointer;
+}
+.circuit-node-dot:hover {
+  transform: scale(1.3);
+}
+.circuit-pulse-beam {
+  stroke-dasharray: 6, 6;
+  animation: circuitBeamFlow 1.8s linear infinite;
+}
+@keyframes circuitBeamFlow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+.circuit-node-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* Hardened E2EE Messenger with Self-Destruct Timers */
+.e2ee-header-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  font-size: 11px;
+}
+.burn-timer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+.burn-timer-badge.expiring {
+  animation: burnFlicker 0.6s ease-in-out infinite alternate;
+}
+@keyframes burnFlicker {
+  from { opacity: 0.6; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1.04); }
+}
+.msg-bubble.burning-out {
+  animation: disintegrateAsh 0.8s ease-out forwards;
+}
+@keyframes disintegrateAsh {
+  0% { opacity: 1; filter: blur(0px) contrast(1); }
+  50% { opacity: 0.6; filter: blur(2px) contrast(2) hue-rotate(40deg); transform: translateY(-4px) scale(0.95); }
+  100% { opacity: 0; filter: blur(6px) contrast(3); transform: translateY(-12px) scale(0.8); height: 0; padding: 0; margin: 0; }
+}
+.safety-modal-sheet {
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.safety-number-block {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 10px;
+  border-radius: 10px;
+  color: var(--accent);
+}
+
+/* Browser-Based Fastboot & Active Partition Slot Manager */
+.fastboot-banner {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.12), rgba(168, 85, 247, 0.08));
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.slot-switch-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0;
+}
+.slot-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+  position: relative;
+  transition: all 0.15s ease;
+}
+.slot-card.active-slot {
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.08);
+}
+.slot-status-pill {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  display: inline-block;
+  margin: 0 auto;
+}
+.slot-status-pill.active {
+  background: rgba(52, 211, 153, 0.2);
+  color: #34d399;
+}
+.slot-status-pill.inactive {
+  background: rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+}
+.fastboot-term-window {
+  background: #03060c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #38bdf8;
+  max-height: 140px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  line-height: 1.4;
 }
 
 @media (prefers-reduced-motion: reduce) {

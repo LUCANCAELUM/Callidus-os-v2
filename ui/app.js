@@ -66,6 +66,8 @@ const DEFAULT_PREFS = {
   quickShowDarkStandalone: true,
   iconScale: 1,
   wallpaperDim: 0.12,
+  colorHarmony: "emerald",
+  wallpaperPreset: "obsidian",
   lockedApps: [],
   hiddenApps: [],
 };
@@ -286,6 +288,28 @@ function applyUiPrefs() {
 
   frame.style.setProperty("--icon-scale", String(prefs.iconScale ?? 1));
   frame.style.setProperty("--wallpaper-dim", prefs.themeLight ? "0" : String(prefs.wallpaperDim ?? 0.12));
+
+  const harmonies = {
+    emerald: { accent: "#10b981", soft: "rgba(16, 185, 129, 0.18)", ink: "#022c22", primary: "#10b981" },
+    cyan: { accent: "#38bdf8", soft: "rgba(56, 189, 248, 0.18)", ink: "#082f49", primary: "#0284c7" },
+    violet: { accent: "#a855f7", soft: "rgba(168, 85, 247, 0.18)", ink: "#3b0764", primary: "#7e22ce" },
+    amber: { accent: "#f59e0b", soft: "rgba(245, 158, 11, 0.18)", ink: "#451a03", primary: "#d97706" },
+    rose: { accent: "#f43f5e", soft: "rgba(244, 63, 94, 0.18)", ink: "#4c0519", primary: "#e11d48" },
+  };
+  const curHarmony = harmonies[prefs.colorHarmony] || harmonies.emerald;
+  frame.style.setProperty("--accent", curHarmony.accent);
+  frame.style.setProperty("--accent-soft", curHarmony.soft);
+  frame.style.setProperty("--accent-ink", curHarmony.ink);
+  frame.style.setProperty("--oui-blue", curHarmony.primary);
+
+  const wallpapers = {
+    obsidian: 'radial-gradient(ellipse at 80% 20%, rgba(56, 189, 248, 0.28) 0%, transparent 60%), radial-gradient(ellipse at 20% 80%, rgba(168, 85, 247, 0.22) 0%, transparent 60%), #070b14',
+    "emerald-aurora": 'radial-gradient(ellipse at 50% 15%, rgba(16, 185, 129, 0.35) 0%, transparent 65%), radial-gradient(ellipse at 80% 90%, rgba(6, 95, 70, 0.3) 0%, transparent 70%), #03150d',
+    "cyber-azure": 'radial-gradient(ellipse at 20% 20%, rgba(14, 165, 233, 0.38) 0%, transparent 65%), radial-gradient(ellipse at 85% 85%, rgba(30, 58, 138, 0.35) 0%, transparent 70%), #040c1a',
+    "solar-dusk": 'radial-gradient(ellipse at 70% 30%, rgba(245, 158, 11, 0.35) 0%, transparent 65%), radial-gradient(ellipse at 20% 80%, rgba(244, 63, 94, 0.3) 0%, transparent 70%), #140807',
+  };
+  const curWp = wallpapers[prefs.wallpaperPreset] || wallpapers.obsidian;
+  frame.style.setProperty("--phone-wallpaper", curWp);
 
   updateNetSpeed();
 }
@@ -1532,6 +1556,62 @@ function renderSettingsApp(body, titleEl, metaEl) {
     };
     dimRow.append(dimLbl, dimInput);
     block.appendChild(dimRow);
+
+    // Dynamic Material Color Harmonies & Wallpaper Picker
+    const harmCard = el("div", "harmony-picker-card");
+    harmCard.appendChild(el("div", "section-title", "Dynamic Material Color Harmonies"));
+    harmCard.appendChild(el("p", "muted-note", "Tonal palettes extracted from active wallpaper. Updates accents, silk blur glows, and control highlights in real-time."));
+
+    const wpGrid = el("div", "wallpaper-preview-grid");
+    [
+      ["obsidian", "Deep Nebula", "radial-gradient(ellipse at 80% 20%, rgba(56, 189, 248, 0.4), transparent 70%), #070b14"],
+      ["emerald-aurora", "Emerald Aurora", "radial-gradient(ellipse at 50% 20%, rgba(16, 185, 129, 0.45), transparent 70%), #03150d"],
+      ["cyber-azure", "Cyber Azure", "radial-gradient(ellipse at 20% 20%, rgba(14, 165, 233, 0.45), transparent 70%), #040c1a"],
+      ["solar-dusk", "Solar Dusk", "radial-gradient(ellipse at 70% 30%, rgba(245, 158, 11, 0.45), transparent 70%), #140807"],
+    ].forEach(([wpKey, wpLabel, wpBg]) => {
+      const tile = el("div", `wallpaper-tile${prefs.wallpaperPreset === wpKey ? " active" : ""}`);
+      tile.style.background = wpBg;
+      tile.appendChild(el("span", "wallpaper-tile-title", wpLabel));
+      tile.onclick = () => {
+        prefs.wallpaperPreset = wpKey;
+        // Auto-recommend matching harmony
+        if (wpKey === "obsidian" || wpKey === "cyber-azure") prefs.colorHarmony = "cyan";
+        else if (wpKey === "emerald-aurora") prefs.colorHarmony = "emerald";
+        else if (wpKey === "solar-dusk") prefs.colorHarmony = "amber";
+        savePrefs();
+        applyUiPrefs();
+        openApp("settings", true);
+      };
+      wpGrid.appendChild(tile);
+    });
+    harmCard.appendChild(wpGrid);
+
+    const harmRow = el("div", "harmony-palettes-row");
+    [
+      ["emerald", "Emerald Sovereign", ["#10b981", "#059669", "#34d399", "#064e3b"]],
+      ["cyan", "Cyber Azure", ["#38bdf8", "#0284c7", "#7dd3fc", "#0c4a6e"]],
+      ["violet", "Amethyst Stealth", ["#a855f7", "#7e22ce", "#c084fc", "#581c87"]],
+      ["amber", "Solar Horizon", ["#f59e0b", "#d97706", "#fbbf24", "#78350f"]],
+      ["rose", "Crimson Sentinel", ["#f43f5e", "#e11d48", "#fda4af", "#881337"]],
+    ].forEach(([hKey, hLabel, dots]) => {
+      const chip = el("div", `palette-chip${prefs.colorHarmony === hKey ? " active" : ""}`);
+      const dotsWrap = el("div", "palette-dots");
+      dots.forEach((d) => {
+        const dot = el("div", "palette-dot");
+        dot.style.background = d;
+        dotsWrap.appendChild(dot);
+      });
+      chip.append(dotsWrap, el("span", "palette-chip-label", hLabel));
+      chip.onclick = () => {
+        prefs.colorHarmony = hKey;
+        savePrefs();
+        applyUiPrefs();
+        openApp("settings", true);
+      };
+      harmRow.appendChild(chip);
+    });
+    harmCard.appendChild(harmRow);
+    block.appendChild(harmCard);
 
     body.appendChild(block);
     return;

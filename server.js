@@ -724,6 +724,150 @@ const DECOY_PASSWORDS = [
   },
 ];
 
+const TOR_GUARDS = [
+  { nickname: "ch-alps-guard01", ip: "185.220.101.42", location: "Zurich, CH", flags: ["Guard", "Fast", "Stable", "V2Dir"], latency: 18, bandwidth: "95 MB/s" },
+  { nickname: "nl-amsterdam-guard03", ip: "194.109.6.14", location: "Amsterdam, NL", flags: ["Guard", "Fast", "Stable"], latency: 24, bandwidth: "110 MB/s" },
+  { nickname: "de-frankfurt-guard09", ip: "185.165.170.8", location: "Frankfurt, DE", flags: ["Guard", "Fast", "Stable", "HSDir"], latency: 22, bandwidth: "140 MB/s" },
+];
+
+const TOR_MIDDLES = [
+  { nickname: "is-reykjavik-mix04", ip: "193.107.85.12", location: "Reykjavik, IS", flags: ["Fast", "Running", "Valid"], latency: 44, bandwidth: "120 MB/s" },
+  { nickname: "fi-helsinki-relay02", ip: "95.217.163.45", location: "Helsinki, FI", flags: ["Fast", "Running", "Valid"], latency: 39, bandwidth: "85 MB/s" },
+  { nickname: "no-oslo-relay07", ip: "185.189.112.90", location: "Oslo, NO", flags: ["Fast", "Running", "Stable"], latency: 41, bandwidth: "90 MB/s" },
+];
+
+const TOR_EXITS = [
+  { nickname: "se-stockholm-rel02", ip: "185.195.233.78", location: "Stockholm, SE", flags: ["Fast", "Exit", "Valid"], exitPolicy: "reject 25, 465, 587", latency: 61, bandwidth: "80 MB/s" },
+  { nickname: "ro-bucharest-exit01", ip: "185.143.223.11", location: "Bucharest, RO", flags: ["Fast", "Exit", "Valid"], exitPolicy: "reject 25", latency: 68, bandwidth: "75 MB/s" },
+  { nickname: "ch-zurich-exit05", ip: "185.220.102.24", location: "Zurich, CH", flags: ["Fast", "Exit", "Valid"], exitPolicy: "reject 25, 465", latency: 58, bandwidth: "105 MB/s" },
+];
+
+const I2P_HOPS = [
+  { role: "Inbound Gateway", nickname: "i2p-inbound-garlic", ip: "Tunnel #8942", location: "Encrypted Inbound Gateway", flags: ["Inbound", "Active"], latency: 35, bandwidth: "45 KB/s" },
+  { role: "Transit Tunnel", nickname: "i2p-transit-clandestine", ip: "Tunnel #1209", location: "Distributed Hash Hop", flags: ["Transit", "Valid"], latency: 70, bandwidth: "60 KB/s" },
+  { role: "Outbound Gateway", nickname: "i2p-outbound-garlic", ip: "Tunnel #5531", location: "Garlic Destination Lease", flags: ["Outbound", "Active"], latency: 110, bandwidth: "50 KB/s" },
+  { role: "Destination", nickname: "callidus-eepsite", ip: "callidus.b32.i2p", location: "Zero-IP LeaseSet Service", flags: ["Hidden", "Garlic"], latency: 125, bandwidth: "50 KB/s" },
+];
+
+function createInitialCircuitGraph(protocol = "tor") {
+  if (protocol === "i2p") {
+    return {
+      protocol: "i2p",
+      circuitId: `i2p-tun-${Math.floor(1000 + Math.random() * 9000)}`,
+      uptime: "21m 40s",
+      streamBandwidth: { inKbps: 420, outKbps: 180 },
+      nodes: [
+        {
+          role: "Client",
+          nickname: "callidus-client",
+          ip: "10.0.0.2",
+          location: "Local I2P Router (SAM 3.3)",
+          flags: ["Ephemeral", "MTE-Protected"],
+          latency: 0,
+          digest: "sam:i2p-local-bridge",
+        },
+        ...I2P_HOPS.map((h) => ({
+          ...h,
+          digest: `i2p:${crypto.randomBytes(4).toString("hex")}...`,
+        })),
+      ],
+    };
+  }
+
+  const guard = TOR_GUARDS[Math.floor(Math.random() * TOR_GUARDS.length)];
+  const middle = TOR_MIDDLES[Math.floor(Math.random() * TOR_MIDDLES.length)];
+  const exit = TOR_EXITS[Math.floor(Math.random() * TOR_EXITS.length)];
+  return {
+    protocol: "tor",
+    circuitId: `circ-${Math.floor(10000 + Math.random() * 90000)}`,
+    uptime: "48m 12s",
+    streamBandwidth: { inKbps: 840, outKbps: 312 },
+    nodes: [
+      {
+        role: "Client",
+        nickname: "callidus-client",
+        ip: "10.0.0.2",
+        location: "Local Sandbox (arm64)",
+        flags: ["Ephemeral", "MTE-Protected"],
+        latency: 0,
+        digest: "e0a4...119b",
+      },
+      {
+        role: "Guard Hop",
+        nickname: guard.nickname,
+        ip: guard.ip,
+        location: guard.location,
+        flags: guard.flags,
+        latency: guard.latency,
+        digest: `sha256:${crypto.randomBytes(4).toString("hex")}...`,
+        bandwidth: guard.bandwidth,
+      },
+      {
+        role: "Middle Hop",
+        nickname: middle.nickname,
+        ip: middle.ip,
+        location: middle.location,
+        flags: middle.flags,
+        latency: middle.latency,
+        digest: `sha256:${crypto.randomBytes(4).toString("hex")}...`,
+        bandwidth: middle.bandwidth,
+      },
+      {
+        role: "Exit / Rendezvous",
+        nickname: exit.nickname,
+        ip: exit.ip,
+        location: exit.location,
+        flags: exit.flags,
+        exitPolicy: exit.exitPolicy,
+        latency: exit.latency,
+        digest: `sha256:${crypto.randomBytes(4).toString("hex")}...`,
+        bandwidth: exit.bandwidth,
+      },
+      {
+        role: "Destination",
+        nickname: "callidus-onion-v3",
+        ip: "Hidden Service (.onion)",
+        location: "End-to-End Curve25519",
+        flags: ["HSDir", "Stealth"],
+        latency: exit.latency + 12,
+        digest: "onion:callidus77v3...onion",
+      },
+    ],
+  };
+}
+
+function createInitialFastbootState() {
+  return {
+    device: "Google Pixel 8 Pro (shiba)",
+    bootloaderVersion: "b1c1-0.7-11425890",
+    unlocked: true,
+    secureBoot: "production",
+    activeSlot: "a",
+    slots: {
+      a: {
+        boot: { name: "boot_a", size: "64 MB", hash: "4a8f91e2...5c1a", version: "6.6.45-callidus-hardened", verified: true },
+        init_boot: { name: "init_boot_a", size: "16 MB", hash: "39ba5102...89aa", version: "gki-ramdisk-v2", verified: true },
+        vendor_kernel_boot: { name: "vendor_kernel_boot_a", size: "32 MB", hash: "91dd881a...00f4", version: "tensor-g3-dtb", verified: true },
+        system: { name: "system_a", size: "2.4 GB", hash: "e3b0c49a...442b", version: "Callidus-AOSP-15.0", verified: true, readOnly: true },
+        vbmeta: { name: "vbmeta_a", size: "64 KB", hash: "88fa99a1...cc12", key: "RSA-4096 (Offline Verified)", verified: true },
+      },
+      b: {
+        boot: { name: "boot_b", size: "64 MB", hash: "1f0c88d4...33ef", version: "6.6.41-callidus-rollback", verified: true },
+        init_boot: { name: "init_boot_b", size: "16 MB", hash: "39ba5102...89aa", version: "gki-ramdisk-v2", verified: true },
+        vendor_kernel_boot: { name: "vendor_kernel_boot_b", size: "32 MB", hash: "91dd881a...00f4", version: "tensor-g3-dtb", verified: true },
+        system: { name: "system_b", size: "2.4 GB", hash: "a18b77f1...99bc", version: "Callidus-AOSP-14.8", verified: true, readOnly: true },
+        vbmeta: { name: "vbmeta_b", size: "64 KB", hash: "772c55d0...11ae", key: "RSA-4096 (Offline Verified)", verified: true },
+      },
+    },
+    flashingLog: [
+      "[fastbootd] connected via WebUSB (vendor: 18d1 prod: 4ee0)",
+      "[fastbootd] getvar current-slot -> a",
+      "[fastbootd] getvar unlocked -> yes",
+      "[fastbootd] avb_slot_verify: slot a AVB_SLOT_VERIFY_RESULT_OK",
+    ],
+  };
+}
+
 function createOsState() {
   const dRom = sha256Hex("callidus-bootrom-v3");
   const dKern = sha256Hex("callidus-kernel-v3");
@@ -833,6 +977,8 @@ function createOsState() {
       requireHighEntropy: true,
       isolateBaseband: true,
     },
+    circuitGraph: createInitialCircuitGraph(),
+    fastboot: createInitialFastbootState(),
     lastAction: "Verified boot completed (4/4 stages)",
     wipeEvents: 0,
   };
@@ -1022,6 +1168,8 @@ function buildStatusSnapshot() {
     },
     lastAction: os.lastAction,
     wipeEvents: os.wipeEvents,
+    circuitGraph: os.circuitGraph,
+    fastboot: os.fastboot,
     comparison: buildComparisonMatrix(),
   };
 }
@@ -1757,6 +1905,81 @@ app.post("/api/passwords/shred", (_req, res) => {
   os.passwords = [];
   os.lastAction = "Password manager entries zero-filled and shredded";
   res.json({ passwords: [], status: buildStatusSnapshot() });
+});
+
+// Interactive Tor & I2P Circuit Graph & Hop Telemetry
+app.get("/api/net/circuit-graph", (_req, res) => {
+  res.json(os.circuitGraph);
+});
+
+app.post("/api/net/circuit-rebuild", (_req, res) => {
+  os.circuitGraph = createInitialCircuitGraph(os.circuitGraph.protocol);
+  os.lastAction = `Rebuilt ${os.circuitGraph.protocol.toUpperCase()} multi-hop routing circuit (${os.circuitGraph.circuitId})`;
+  os.dmesg.push({
+    ts: `[   ${(14.821 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+    level: "SEC",
+    sub: "mixnet",
+    text: `circuit_mgr: torn down old hops; established fresh circuit ${os.circuitGraph.circuitId} via ${os.circuitGraph.nodes[1].nickname}`,
+  });
+  res.json({ circuitGraph: os.circuitGraph, status: buildStatusSnapshot() });
+});
+
+app.post("/api/net/circuit-protocol", (req, res) => {
+  const nextProto = req.body?.protocol === "i2p" ? "i2p" : "tor";
+  os.circuitGraph = createInitialCircuitGraph(nextProto);
+  os.lastAction = `Switched anonymity protocol to ${nextProto === "i2p" ? "I2P Garlic Routing" : "Tor v3 Onion Network"}`;
+  res.json({ circuitGraph: os.circuitGraph, status: buildStatusSnapshot() });
+});
+
+// Browser-Based Fastboot & Active Partition Slot Manager
+app.get("/api/fastboot/status", (_req, res) => {
+  res.json(os.fastboot);
+});
+
+app.post("/api/fastboot/set-active", (req, res) => {
+  const targetSlot = req.body?.slot === "b" ? "b" : "a";
+  os.fastboot.activeSlot = targetSlot;
+  os.slot = `Slot ${targetSlot.toUpperCase()} (Callidus OS v4)`;
+  os.fastboot.flashingLog.push(`[fastbootd] fastboot --set-active=${targetSlot} [OKAY 0.08s]`);
+  os.lastAction = `Switched active boot partition slot to Slot ${targetSlot.toUpperCase()}`;
+  os.dmesg.push({
+    ts: `[   ${(15.112 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+    level: "INFO",
+    sub: "fastboot",
+    text: `bootctrl: active partition slot swapped to '${targetSlot}'; boot priority flag updated`,
+  });
+  res.json({ fastboot: os.fastboot, status: buildStatusSnapshot() });
+});
+
+app.post("/api/fastboot/flash", (req, res) => {
+  const { partition, slot } = req.body || {};
+  const targetSlot = slot === "b" ? "b" : slot === "a" ? "a" : os.fastboot.activeSlot;
+  const partKey = String(partition || "boot").toLowerCase();
+
+  if (os.fastboot.slots[targetSlot] && os.fastboot.slots[targetSlot][partKey]) {
+    const p = os.fastboot.slots[targetSlot][partKey];
+    p.hash = `sha256:${crypto.randomBytes(4).toString("hex")}...${crypto.randomBytes(4).toString("hex")}`;
+    p.verified = true;
+    p.version = `6.6.45-callidus-signed-${Date.now().toString().slice(-4)}`;
+
+    os.fastboot.flashingLog.push(`[fastbootd] fastboot flash ${partKey}_${targetSlot} ${partKey}.img [OKAY 0.44s]`);
+    os.fastboot.flashingLog.push(`[fastbootd] avb_slot_verify: slot ${targetSlot} partition ${partKey} hash verified [OKAY]`);
+    os.lastAction = `Flashed signed image to ${partKey}_${targetSlot}`;
+    os.dmesg.push({
+      ts: `[   ${(15.42 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+      level: "SEC",
+      sub: "avb",
+      text: `avb_verify: partition ${partKey}_${targetSlot} authenticated via offline RSA-4096 key`,
+    });
+  }
+  res.json({ fastboot: os.fastboot, status: buildStatusSnapshot() });
+});
+
+app.post("/api/fastboot/erase", (req, res) => {
+  const partition = String(req.body?.partition || "cache");
+  os.fastboot.flashingLog.push(`[fastbootd] fastboot erase ${partition} [OKAY 0.12s]`);
+  os.lastAction = `Erased partition ${partition}`;
+  res.json({ fastboot: os.fastboot, status: buildStatusSnapshot() });
 });
 
 const phoneStore = createPhoneStore();

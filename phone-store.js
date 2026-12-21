@@ -57,10 +57,14 @@ const INITIAL_MESSAGES = [
     contact: "Elena Vance",
     preview: "Keys rotated on epoch #1. Check the meeting doc.",
     unread: true,
+    disappearingTimer: 30,
+    safetyFingerprint: "34091 88412 90145 22910 88412 30192 48102 99120 48102 55910 11942 90214",
+    verifiedSafetyNumbers: true,
+    sealedSender: true,
     items: [
-      { id: "mi1", from: "them", text: "Hey, did the new mixnet bridge come up cleanly?", time: "09:14" },
-      { id: "mi2", from: "me", text: "Yes, running 3-hop + cover chaff with zero drops.", time: "09:16" },
-      { id: "mi3", from: "them", text: "Keys rotated on epoch #1. Check the meeting doc.", time: "09:18" },
+      { id: "mi1", from: "them", text: "Hey, did the new mixnet bridge come up cleanly?", time: "09:14", expiresIn: 30, burnAt: Date.now() + 45000, sealedSender: true, ratchetKey: "#482" },
+      { id: "mi2", from: "me", text: "Yes, running 3-hop + cover chaff with zero drops.", time: "09:16", expiresIn: 30, burnAt: Date.now() + 60000, sealedSender: true, ratchetKey: "#483" },
+      { id: "mi3", from: "them", text: "Keys rotated on epoch #1. Check the meeting doc.", time: "09:18", expiresIn: 30, burnAt: Date.now() + 75000, sealedSender: true, ratchetKey: "#484" },
     ],
   },
   {
@@ -68,8 +72,12 @@ const INITIAL_MESSAGES = [
     contact: "Marcus Chen",
     preview: "Node Reykjavik-04 passed attestation.",
     unread: false,
+    disappearingTimer: 0,
+    safetyFingerprint: "71042 19904 44912 88102 33104 90123 55910 22019 77810 44210 99812 34102",
+    verifiedSafetyNumbers: false,
+    sealedSender: true,
     items: [
-      { id: "mi4", from: "them", text: "Node Reykjavik-04 passed attestation.", time: "Yesterday" },
+      { id: "mi4", from: "them", text: "Node Reykjavik-04 passed attestation.", time: "Yesterday", expiresIn: 0, burnAt: null, sealedSender: true, ratchetKey: "#201" },
     ],
   },
 ];
@@ -346,18 +354,84 @@ export function registerPhoneRoutes(app, { os, phoneStore, sanitizeInput, buildS
     if (os.persona === "decoy") return res.status(403).json({ error: "Decoy persona is read-only" });
     const contact = String(req.body?.contact || "").trim().slice(0, 60);
     const rawText = String(req.body?.text || "").trim().slice(0, 2000);
+    const reqExpires = Number(req.body?.expiresIn);
+    const sealedSender = req.body?.sealedSender !== undefined ? Boolean(req.body.sealedSender) : true;
     if (!contact || !rawText) return res.status(400).json({ error: "Contact and message required" });
     const clean = os.scopes.autoStripMetadata ? sanitizeInput(rawText).cleaned : rawText;
     const d = phoneStore.data();
     let thread = d.threads.find((t) => t.contact.toLowerCase() === contact.toLowerCase());
     if (!thread) {
-      thread = { id: mkId("m"), contact, preview: "", unread: false, items: [] };
+      thread = {
+        id: mkId("m"),
+        contact,
+        preview: "",
+        unread: false,
+        disappearingTimer: 0,
+        safetyFingerprint: "11902 44810 99014 33019 88102 77014 22019 88102 33401 99120 44810 55102",
+        verifiedSafetyNumbers: false,
+        sealedSender: true,
+        items: [],
+      };
       d.threads.unshift(thread);
     }
-    thread.items.push({ id: mkId("mi"), from: "me", text: clean, time: nowTime() });
+    const expiresIn = Number.isFinite(reqExpires) && reqExpires >= 0 ? reqExpires : (thread.disappearingTimer || 0);
+    const burnAt = expiresIn > 0 ? Date.now() + expiresIn * 1000 : null;
+    const ratchetKey = `#${Math.floor(100 + Math.random() * 900)}`;
+
+    thread.items.push({
+      id: mkId("mi"),
+      from: "me",
+      text: clean,
+      time: nowTime(),
+      expiresIn,
+      burnAt,
+      sealedSender,
+      ratchetKey,
+    });
     thread.preview = clean.slice(0, 72);
     thread.unread = false;
-    os.lastAction = `Sent encrypted message to ${contact}`;
+    os.lastAction = `Sent E2EE message to ${contact}${expiresIn ? ` (Self-destruct ${expiresIn}s)` : ""}`;
+    res.json(buildStatusSnapshot());
+  });
+
+  app.post("/api/phone/message/timer", (req, res) => {
+    if (os.persona === "decoy") return res.status(403).json({ error: "Decoy persona is read-only" });
+    const contact = String(req.body?.contact || "").trim();
+    const timer = Math.max(0, Number(req.body?.timer || 0));
+    const d = phoneStore.data();
+    let thread = d.threads.find((t) => t.contact.toLowerCase() === contact.toLowerCase());
+    if (thread) {
+      thread.disappearingTimer = timer;
+      os.lastAction = `Set disappearing timer for ${contact} to ${timer ? `${timer}s` : "Off"}`;
+    }
+    res.json(buildStatusSnapshot());
+  });
+
+  app.post("/api/phone/message/verify-safety", (req, res) => {
+    const contact = String(req.body?.contact || "").trim();
+    const d = phoneStore.data();
+    let thread = d.threads.find((t) => t.contact.toLowerCase() === contact.toLowerCase());
+    if (thread) {
+      thread.verifiedSafetyNumbers = !thread.verifiedSafetyNumbers;
+      os.lastAction = `${thread.verifiedSafetyNumbers ? "Verified" : "Unverified"} safety numbers for ${contact}`;
+    }
+    res.json(buildStatusSnapshot());
+  });
+
+  app.post("/api/phone/message/burn", (req, res) => {
+    const contact = String(req.body?.contact || "").trim();
+    const messageId = String(req.body?.messageId || "");
+    const d = phoneStore.data();
+    let thread = d.threads.find((t) => t.contact.toLowerCase() === contact.toLowerCase());
+    if (thread) {
+      thread.items = thread.items.filter((m) => m.id !== messageId);
+      if (thread.items.length) {
+        thread.preview = thread.items[thread.items.length - 1].text.slice(0, 72);
+      } else {
+        thread.preview = "(Disintegrated)";
+      }
+      os.lastAction = `Self-destructed expired ephemeral message`;
+    }
     res.json(buildStatusSnapshot());
   });
 
