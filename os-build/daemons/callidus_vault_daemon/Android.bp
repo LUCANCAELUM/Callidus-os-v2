@@ -1,0 +1,32 @@
+// Callidus OS — Isolated Profile Vault Daemon (AOSP 15 Soong Blueprint)
+// Compiles strictly as 64-bit ARM64 binary -> /system/bin/callidus_vault_daemon.
+
+cc_binary {
+    name: "callidus_vault_daemon",
+    srcs: ["vault_daemon.c"],
+    compile_multilib: "64",
+    cflags: [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fstack-protector-strong",
+        "-D_FORTIFY_SOURCE=2",
+    ],
+    arch: {
+        arm64: {
+            cflags: [
+                "-mbranch-protection=standard",
+            ],
+        },
+    },
+    ldflags: [
+        "-Wl,-z,relro",
+        "-Wl,-z,now",
+    ],
+    target: {
+        android: {
+            shared_libs: ["liblog"],
+        },
+    },
+}

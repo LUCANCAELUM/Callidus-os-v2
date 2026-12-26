@@ -46,6 +46,12 @@ REQUIRED_PATHS=(
   "${WORK_DIR}/packages/apps/CallidusShieldService/AndroidManifest.xml"
   "${WORK_DIR}/packages/apps/CallidusPermissions/Android.bp"
   "${WORK_DIR}/packages/apps/CallidusPermissions/privapp-permissions-callidus.xml"
+  "${WORK_DIR}/external/callidus-daemons/callidus_mixnet_daemon/Android.bp"
+  "${WORK_DIR}/external/callidus-daemons/callidus_mixnet_daemon/mixnet_daemon.c"
+  "${WORK_DIR}/external/callidus-daemons/callidus_sanitizer_service/Android.bp"
+  "${WORK_DIR}/external/callidus-daemons/callidus_sanitizer_service/sanitizer_service.c"
+  "${WORK_DIR}/external/callidus-daemons/callidus_vault_daemon/Android.bp"
+  "${WORK_DIR}/external/callidus-daemons/callidus_vault_daemon/vault_daemon.c"
 )
 for req in "${REQUIRED_PATHS[@]}"; do
   if [[ ! -s "$req" ]]; then
@@ -74,6 +80,20 @@ if (( BOARD_WIRED == 0 )); then
 fi
 
 mkdir -p "$OUT_RELEASE"
+
+if [[ "${SKIP_SENSOR_TEST:-0}" != "1" ]]; then
+  echo "[0b/3] Running automated hardware sensor accuracy suite (pre-ROM gate)..."
+  python3 "${OS_BUILD_DIR}/scripts/02c_verify_sensors.py" --self-test --report "${OUT_RELEASE}/sensor_suite_report.json"
+else
+  echo "[0b/3] Skipping sensor accuracy suite (SKIP_SENSOR_TEST=1)."
+fi
+
+if [[ "${SKIP_SEPOLICY_LINT:-0}" != "1" ]]; then
+  echo "[0c/3] Running SELinux policy lint & audit verifier (pre-ROM gate)..."
+  python3 "${OS_BUILD_DIR}/scripts/02d_lint_sepolicy.py" --self-test --report "${OUT_RELEASE}/sepolicy_lint_report.json"
+else
+  echo "[0c/3] Skipping SELinux policy lint (SKIP_SEPOLICY_LINT=1)."
+fi
 
 echo "[1/3] Applying Callidus hardened ARM64 kernel config fragment..."
 FRAG="${OS_BUILD_DIR}/kernel/callidus_hardened_arm64.config"

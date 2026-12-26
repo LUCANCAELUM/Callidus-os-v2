@@ -9,8 +9,14 @@ on post-fs-data
     write /proc/sys/fs/protected_hardlinks 1
     write /proc/sys/fs/protected_symlinks 1
 
-# Optional native daemons (disabled until binaries are built into /system/bin/)
-service callidus_mixnet /system/bin/callidus_mixnet_daemon
+    # Provision strictly isolated per-profile vault directories (0700)
+    mkdir /data/callidus 0700 system system
+    mkdir /data/callidus/vaults 0700 system system
+    mkdir /data/callidus/vaults/personal 0700 system system
+    mkdir /data/callidus/vaults/work 0700 system system
+    mkdir /data/callidus/vaults/burner 0700 system system
+
+service callidus_mixnet /system/bin/callidus_mixnet_daemon --hops 3
     class late_start
     user system
     group system inet net_raw net_admin
@@ -18,6 +24,13 @@ service callidus_mixnet /system/bin/callidus_mixnet_daemon
     oneshot
 
 service callidus_sanitizer /system/bin/callidus_sanitizer_service
+    class late_start
+    user system
+    group system
+    disabled
+    oneshot
+
+service callidus_vault /system/bin/callidus_vault_daemon
     class late_start
     user system
     group system

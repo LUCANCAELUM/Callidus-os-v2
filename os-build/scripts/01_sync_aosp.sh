@@ -101,5 +101,13 @@ cp -r "${OS_BUILD_DIR}/android/CallidusShieldService" "${APPS_DIR}/CallidusShiel
 cp "${OS_BUILD_DIR}/android/Android.bp" "${APPS_DIR}/CallidusPermissions/Android.bp"
 cp "${OS_BUILD_DIR}/android/privapp-permissions-callidus.xml" "${APPS_DIR}/CallidusPermissions/privapp-permissions-callidus.xml"
 
+echo "Staging Callidus OS native C starter daemons into external/callidus-daemons/..."
+DAEMONS_DIR="${WORK_DIR}/external/callidus-daemons"
+rm -rf "$DAEMONS_DIR"
+mkdir -p "$DAEMONS_DIR"
+cp -r "${OS_BUILD_DIR}/daemons/callidus_mixnet_daemon" "${DAEMONS_DIR}/callidus_mixnet_daemon"
+cp -r "${OS_BUILD_DIR}/daemons/callidus_sanitizer_service" "${DAEMONS_DIR}/callidus_sanitizer_service"
+cp -r "${OS_BUILD_DIR}/daemons/callidus_vault_daemon" "${DAEMONS_DIR}/callidus_vault_daemon"
+
 echo "PASS: AOSP source sync and Callidus overlays prepared for target '${TARGET}'."
 echo "Next step: run 02_extract_vendor_blobs.sh ${TARGET} <factory-image.zip>"

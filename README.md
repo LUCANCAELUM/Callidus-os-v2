@@ -327,12 +327,15 @@ Copy `$WORK_DIR/keys/${TARGET}/avb.pem` to two encrypted offline backups (e.g., 
 | `is-userspace='no'` abort before flashing `system` | Device failed to transition into `fastbootd`. Confirm USB data cable works, run `fastboot reboot fastboot` manually, wait for the recovery-style fastbootd screen, and re-check `fastboot getvar is-userspace`. |
 | Device fails to boot or you want stock Android back | While unlocked (or after `fastboot flashing unlock`), flash the **official OEM factory image** using Google's `flash-all.sh` / Fairphone's official installer, confirm stock boots, and run `fastboot erase avb_custom_key` before re-locking to stock. |
 
-### Key Build-Kit API Endpoints (Web App)
-- `GET /api/platform/artifacts` — inspect all 30 allowlisted `os-build/` files with SHA-256 digests.
-- `GET /api/platform/download-build-kit` — download `callidus-os-build-kit.tar.gz` (50 entries).
+### Key Build-Kit API Endpoints & Verification
+- `npm test` — run the automated API verification suite (`tests/api.test.mjs`) covering profiles, auth, post-quantum vault, audit timeline, sensors, CPU quotas, and build-kit integrity.
+- `make -C os-build test-daemons` — compile and self-test the C11 starter daemons (`callidus_mixnet_daemon` and `callidus_sanitizer_service`) locally.
+- `GET /api/profiles` · `POST /api/profiles/switch` · `POST /api/profiles/update` · `POST /api/profiles/burner/wipe` — manage isolated **Personal**, **Work**, and **Burner** profiles.
+- `GET /api/platform/artifacts` — inspect all 35 allowlisted `os-build/` files with SHA-256 digests.
+- `GET /api/platform/download-build-kit` — download `callidus-os-build-kit.tar.gz`.
 - `GET /api/platform/vendor-check?codename=shiba|husky|tokay|FP5` — inspect target HAL & vendor extraction requirements.
 
-See [`os-build/INSTALL.md`](os-build/INSTALL.md) and [`os-build/README.md`](os-build/README.md) for the condensed Linux runbook and directory map.
+See [`os-build/INSTALL.md`](os-build/INSTALL.md), [`os-build/APK_WRAPPER_GUIDE.md`](os-build/APK_WRAPPER_GUIDE.md), and [`os-build/README.md`](os-build/README.md) for the condensed Linux runbook, standalone TWA/Capacitor APK guide, and directory map.
 
 ---
 

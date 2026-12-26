@@ -194,6 +194,48 @@ function clearNode(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
+/**
+ * Converts a polyline array [[x, y], ...] into a smooth SVG cubic Bezier path
+ * using Catmull-Rom tangent interpolation with monotonic X clamping and optional Y bounds.
+ */
+function buildSmoothSplinePath(pts, tension = 0.19, clampRange = null) {
+  if (!Array.isArray(pts) || pts.length === 0) return "";
+  if (pts.length === 1) {
+    return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  }
+  if (pts.length === 2) {
+    return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)} L${pts[1][0].toFixed(1)},${pts[1][1].toFixed(1)}`;
+  }
+  const clampY = (y) => (clampRange ? Math.max(clampRange[0], Math.min(clampRange[1], y)) : y);
+  let d = `M${pts[0][0].toFixed(1)},${clampY(pts[0][1]).toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[i + 2] || p2;
+
+    const minX = Math.min(p1[0], p2[0]);
+    const maxX = Math.max(p1[0], p2[0]);
+    const cp1x = Math.max(minX, Math.min(maxX, p1[0] + (p2[0] - p0[0]) * tension));
+    const cp1y = clampY(p1[1] + (p2[1] - p0[1]) * tension);
+    const cp2x = Math.max(minX, Math.min(maxX, p2[0] - (p3[0] - p1[0]) * tension));
+    const cp2y = clampY(p2[1] - (p3[1] - p1[1]) * tension);
+    const ex = p2[0];
+    const ey = clampY(p2[1]);
+    d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}`;
+  }
+  return d;
+}
+
+function buildSmoothAreaPath(pts, baselineY, tension = 0.19, clampRange = null) {
+  if (!Array.isArray(pts) || pts.length === 0) return "";
+  const spline = buildSmoothSplinePath(pts, tension, clampRange);
+  const firstX = pts[0][0].toFixed(1);
+  const lastX = pts[pts.length - 1][0].toFixed(1);
+  const base = baselineY.toFixed(1);
+  return `${spline} L${lastX},${base} L${firstX},${base} Z`;
+}
+
 function getInstalledAndroidApps() {
   return osState?.phone?.installedAndroidApps || [];
 }
@@ -953,7 +995,7 @@ function renderShade() {
   });
 
   groups.forEach((groupItems, appName) => {
-    const card = el("div", "notif-group-card");
+    const card = el("div", `notif-group-card${appName === "Hardware Sensors" ? " sensor-alert-notif-card" : ""}`);
     const isExpanded = expandedNotifGroups.has(appName) || groupItems.length === 1;
     const head = el("button", "notif-group-head");
     head.type = "button";
@@ -1401,6 +1443,7 @@ function renderSettingsApp(body, titleEl, metaEl) {
       ["Connected Devices", "Bluetooth, USB accessory pairing", "connections", "settings"],
       ["Apps & Notifications", "Installed apps, permission audit, quick reply", "applock", "permissions"],
       ["Lock Screen & Security", "Amnesic RAM, PIN, metadata strip, dead-man", "security", "vault"],
+      ["User Profiles", "Isolated Personal, Work & Burner spaces", "profiles", "shield"],
       ["Privacy & Permissions", "Camera, mic, location permission manager", "applock", "shield"],
       ["Play Store & APK", "Sandboxed GMS & APK sideloading audit", "play", "playstore"],
       ["Accessibility", "Text scaling, high contrast, haptic touch", "accessibility", "settings"],
@@ -2019,6 +2062,314 @@ function renderSettingsApp(body, titleEl, metaEl) {
     return;
   }
 
+  if (settingsView === "profiles") {
+    titleEl.textContent = "User Profiles";
+    const infoCard = el("div", "section-block");
+    const feedback = el("p", "muted-note", "");
+    feedback.style.marginTop = "6px";
+    const setFeedback = (msg, color = "#38bdf8") => {
+      feedback.textContent = msg;
+      feedback.style.color = color;
+    };
+    infoCard.append(
+      el("div", "section-title", "Isolated Profile Sandbox"),
+      el("p", "muted-note", "Switch between isolated spaces with independent clipboard, sensor, and network policies. Exiting Burner wipes its volatile data automatically."),
+      feedback
+    );
+    body.appendChild(infoCard);
+
+    const listWrap = el("div", "section-block");
+    listWrap.appendChild(el("p", "muted-note", "Loading profiles..."));
+    body.appendChild(listWrap);
+
+    const NET_CYCLE = ["balanced", "strict", "paranoid"];
+
+    const renderProfiles = (data) => {
+      clearNode(listWrap);
+      const activeId = data.activeId || "personal";
+      const items = Array.isArray(data.items) ? data.items : [];
+      items.forEach((p) => {
+        const isActive = p.id === activeId;
+        const card = el("div", "section-block");
+        card.style.marginBottom = "10px";
+        card.style.borderColor = isActive ? p.accent : "rgba(148,163,184,0.18)";
+        card.style.boxShadow = isActive ? `0 0 0 1px ${p.accent}55` : "none";
+
+        const head = el("div", "row");
+        const labelCol = el("div", "row-label");
+        const nameRow = el("span", "", `${p.name}${isActive ? " · Active" : ""}`);
+        nameRow.style.color = isActive ? p.accent : "";
+        nameRow.style.fontWeight = "700";
+        labelCol.append(
+          nameRow,
+          el("small", "", `${p.storageUsedMb} / ${p.storageQuotaMb} MB · Net: ${p.networkMode}`)
+        );
+        const switchBtn = el("button", isActive ? "btn btn-secondary" : "btn btn-primary", isActive ? "Active" : "Switch");
+        switchBtn.type = "button";
+        switchBtn.disabled = isActive;
+        switchBtn.onclick = async () => {
+          try {
+            const res = await apiRequest("/api/profiles/switch", {
+              method: "POST",
+              body: JSON.stringify({ profileId: p.id }),
+            });
+            if (res.status) applyState(res.status);
+            renderProfiles(res.profiles);
+            setFeedback(`Switched to ${p.name} profile`, p.ephemeral ? "#f59e0b" : "#34d399");
+          } catch (err) {
+            setFeedback(err.message || "Profile switch failed", "#f87171");
+          }
+        };
+        head.append(labelCol, switchBtn);
+        card.appendChild(head);
+
+        const desc = el("p", "muted-note", p.description);
+        desc.style.marginTop = "6px";
+        card.appendChild(desc);
+
+        card.appendChild(
+          makeToggleRow(
+            "Isolate Clipboard",
+            "Block copy/paste leaking to other profiles",
+            Boolean(p.clipboardIsolated),
+            "Isolated",
+            "Shared",
+            true,
+            async () => {
+              const res = await apiRequest("/api/profiles/update", {
+                method: "POST",
+                body: JSON.stringify({ profileId: p.id, clipboardIsolated: !p.clipboardIsolated }),
+              });
+              if (res.status) applyState(res.status);
+              renderProfiles(res.profiles);
+            }
+          )
+        );
+        card.appendChild(
+          makeToggleRow(
+            "Restrict Sensors",
+            "Cut camera, mic & location on entry",
+            Boolean(p.restrictSensors),
+            "Strict",
+            "Standard",
+            true,
+            async () => {
+              const res = await apiRequest("/api/profiles/update", {
+                method: "POST",
+                body: JSON.stringify({ profileId: p.id, restrictSensors: !p.restrictSensors }),
+              });
+              if (res.status) applyState(res.status);
+              renderProfiles(res.profiles);
+            }
+          )
+        );
+
+        const netRow = el("div", "row");
+        const netLabel = el("div", "row-label");
+        netLabel.append(el("span", "", "Network Isolation"), el("small", "", `Policy: ${p.networkMode}`));
+        const netBtn = el("button", "btn btn-secondary", "Cycle");
+        netBtn.type = "button";
+        netBtn.onclick = async () => {
+          const nextMode = NET_CYCLE[(NET_CYCLE.indexOf(p.networkMode) + 1) % NET_CYCLE.length];
+          const res = await apiRequest("/api/profiles/update", {
+            method: "POST",
+            body: JSON.stringify({ profileId: p.id, networkMode: nextMode }),
+          });
+          if (res.status) applyState(res.status);
+          renderProfiles(res.profiles);
+          setFeedback(`${p.name} network mode set to ${nextMode}`, "#38bdf8");
+        };
+        netRow.append(netLabel, netBtn);
+        card.appendChild(netRow);
+
+        if (p.vault) {
+          const vBox = el("div", "");
+          vBox.style.marginTop = "10px";
+          vBox.style.paddingTop = "10px";
+          vBox.style.borderTop = "1px solid rgba(148,163,184,0.16)";
+          vBox.style.display = "flex";
+          vBox.style.flexDirection = "column";
+          vBox.style.gap = "6px";
+
+          vBox.append(
+            el("div", "section-title", "Cryptographic Storage Vault"),
+            el("div", "muted-note", `${p.vault.algorithm} · Key ${p.vault.keyId} · Epoch ${p.vault.epoch} (${p.vault.itemCount} items)`)
+          );
+
+          const formRow = el("div", "");
+          formRow.style.display = "flex";
+          formRow.style.gap = "6px";
+          formRow.style.flexWrap = "wrap";
+          const lblIn = el("input", "text-input");
+          lblIn.type = "text";
+          lblIn.placeholder = "Label (e.g. Token)";
+          lblIn.style.flex = "1";
+          lblIn.style.minWidth = "110px";
+          const secIn = el("input", "text-input");
+          secIn.type = "password";
+          secIn.placeholder = "Secret value";
+          secIn.style.flex = "1";
+          secIn.style.minWidth = "120px";
+          const encBtn = el("button", "btn btn-primary", "Encrypt");
+          encBtn.type = "button";
+          encBtn.onclick = async () => {
+            const label = lblIn.value.trim();
+            const secret = secIn.value;
+            if (!label || !secret) return;
+            const res = await apiRequest(`/api/profiles/${encodeURIComponent(p.id)}/vault`, {
+              method: "POST",
+              body: JSON.stringify({ label, secret }),
+            });
+            if (res.status) applyState(res.status);
+            renderProfiles(res.profiles);
+            setFeedback(`Encrypted '${label}' with ${p.name} key (${res.vault.keyId.slice(0, 8)})`, "#34d399");
+          };
+          formRow.append(lblIn, secIn, encBtn);
+          vBox.appendChild(formRow);
+
+          (p.vault.items || []).slice(0, 4).forEach((it) => {
+            const row = el("div", "row");
+            const lCol = el("div", "row-label");
+            lCol.append(el("span", "", it.label), el("small", "", `IV ${it.ivPreview}… · ${it.bytes}B · ${it.createdAt}`));
+            const actions = el("div", "");
+            actions.style.display = "flex";
+            actions.style.gap = "4px";
+            const decBtn = el("button", "btn btn-secondary", "Unlock");
+            decBtn.type = "button";
+            decBtn.onclick = async () => {
+              const res = await apiRequest(`/api/profiles/${encodeURIComponent(p.id)}/vault/${encodeURIComponent(it.id)}/decrypt`, {
+                method: "POST",
+                body: JSON.stringify({}),
+              });
+              setFeedback(`${p.name}/${it.label}: ${res.plaintext}`, "#34d399");
+            };
+            const otherId = p.id === "personal" ? "work" : "personal";
+            const xBtn = el("button", "btn btn-secondary", `Test ${otherId}`);
+            xBtn.type = "button";
+            xBtn.onclick = async () => {
+              try {
+                await apiRequest(`/api/profiles/${encodeURIComponent(p.id)}/vault/${encodeURIComponent(it.id)}/decrypt`, {
+                  method: "POST",
+                  body: JSON.stringify({ testAsProfileId: otherId }),
+                });
+              } catch (err) {
+                setFeedback(err.message || `Blocked: ${otherId} key rejected`, "#f59e0b");
+              }
+            };
+            const delBtn = el("button", "btn btn-danger", "×");
+            delBtn.type = "button";
+            delBtn.onclick = async () => {
+              const res = await apiRequest(`/api/profiles/${encodeURIComponent(p.id)}/vault/${encodeURIComponent(it.id)}`, {
+                method: "DELETE",
+              });
+              renderProfiles(res.profiles);
+              setFeedback(`Deleted '${it.label}' from ${p.name} vault`, "#94a3b8");
+            };
+            actions.append(decBtn, xBtn, delBtn);
+            row.append(lCol, actions);
+            vBox.appendChild(row);
+          });
+
+          card.appendChild(vBox);
+        }
+
+        const catalog = Array.isArray(data.appCatalog) ? data.appCatalog : [];
+        if (catalog.length > 0) {
+          const appWrap = el("div", "");
+          appWrap.style.marginTop = "10px";
+          appWrap.style.paddingTop = "10px";
+          appWrap.style.borderTop = "1px solid rgba(148,163,184,0.16)";
+          const appSet = new Set(Array.isArray(p.appVault) ? p.appVault : []);
+          appWrap.appendChild(el("div", "section-title", `Isolated App Vault (${appSet.size}/${catalog.length})`));
+          const chipGrid = el("div", "");
+          chipGrid.style.display = "flex";
+          chipGrid.style.flexWrap = "wrap";
+          chipGrid.style.gap = "6px";
+          chipGrid.style.marginTop = "6px";
+          catalog.forEach((appMeta) => {
+            const enabled = appSet.has(appMeta.id);
+            const chip = el("button", enabled ? "btn btn-primary" : "btn btn-secondary", `${enabled ? "✓ " : ""}${appMeta.label}`);
+            chip.type = "button";
+            chip.style.padding = "4px 8px";
+            chip.style.fontSize = "11px";
+            chip.onclick = async () => {
+              const res = await apiRequest(`/api/profiles/${encodeURIComponent(p.id)}/apps/toggle`, {
+                method: "POST",
+                body: JSON.stringify({ appId: appMeta.id }),
+              });
+              if (res.status) applyState(res.status);
+              renderProfiles(res.profiles);
+            };
+            chipGrid.appendChild(chip);
+          });
+          appWrap.appendChild(chipGrid);
+          card.appendChild(appWrap);
+        }
+
+        if (p.id === "burner") {
+          const burnerWrap = el("div", "");
+          burnerWrap.style.marginTop = "10px";
+          burnerWrap.style.display = "flex";
+          burnerWrap.style.flexDirection = "column";
+          burnerWrap.style.gap = "8px";
+
+          const noteRow = el("div", "");
+          noteRow.style.display = "flex";
+          noteRow.style.gap = "6px";
+          const noteInput = el("input", "text-input");
+          noteInput.type = "text";
+          noteInput.placeholder = "Add volatile burner note...";
+          noteInput.style.flex = "1";
+          const addNoteBtn = el("button", "btn btn-secondary", "Save");
+          addNoteBtn.type = "button";
+          addNoteBtn.onclick = async () => {
+            const val = noteInput.value.trim();
+            if (!val) return;
+            const res = await apiRequest("/api/profiles/burner/note", {
+              method: "POST",
+              body: JSON.stringify({ text: val }),
+            });
+            if (res.status) applyState(res.status);
+            renderProfiles(res.profiles);
+            setFeedback("Saved volatile Burner note", "#f59e0b");
+          };
+          noteRow.append(noteInput, addNoteBtn);
+          burnerWrap.appendChild(noteRow);
+
+          const notes = Array.isArray(data.burnerNotes) ? data.burnerNotes : [];
+          if (notes.length > 0) {
+            notes.slice(0, 4).forEach((n) => {
+              burnerWrap.appendChild(el("div", "muted-note", `• ${n.text}`));
+            });
+          } else {
+            burnerWrap.appendChild(el("div", "muted-note", `Volatile storage clean · Total wipes: ${p.wipeCount || 0}`));
+          }
+
+          const wipeBtn = el("button", "btn btn-danger btn-block", `Crypto-Shred Burner (${notes.length} notes · ${(p.vault && p.vault.itemCount) || 0} secrets)`);
+          wipeBtn.type = "button";
+          wipeBtn.onclick = async () => {
+            const res = await apiRequest("/api/profiles/burner/wipe", { method: "POST" });
+            if (res.status) applyState(res.status);
+            renderProfiles(res.profiles);
+            setFeedback(`Burner shredded · rotated to key epoch ${res.newKeyEpoch} (${res.newKeyId.slice(0, 8)})`, "#34d399");
+          };
+          burnerWrap.appendChild(wipeBtn);
+          card.appendChild(burnerWrap);
+        }
+
+        listWrap.appendChild(card);
+      });
+    };
+
+    apiRequest("/api/profiles")
+      .then(renderProfiles)
+      .catch(() => {
+        clearNode(listWrap);
+        listWrap.appendChild(el("p", "muted-note", "Unable to load profile state."));
+      });
+    return;
+  }
+
   if (settingsView === "system") {
     titleEl.textContent = "System, Backup & Install";
 
@@ -2169,6 +2520,183 @@ function renderSettingsApp(body, titleEl, metaEl) {
       bakCard.appendChild(msgBox);
     }
     body.appendChild(bakCard);
+
+    // 2b. Automated Encrypted Server Snapshots & Local JSON Persistence
+    const snapCard = el("div", "section-block");
+    const snapHead = el("div", "sensor-card-head");
+    const snapTitle = el("div", "section-title", "Automated Encrypted Snapshots");
+    snapTitle.style.margin = "0";
+    const autoSnapBtn = el("button", "toggle-btn safe", "Auto On");
+    autoSnapBtn.type = "button";
+    snapHead.append(snapTitle, autoSnapBtn);
+    snapCard.appendChild(snapHead);
+
+    const persistLine = el("small", "muted-note mono", "Local persistence: data/callidus-state.json");
+    persistLine.style.display = "block";
+    persistLine.style.marginTop = "4px";
+    snapCard.appendChild(persistLine);
+
+    const schedRow = el("div", "pq-btn-row");
+    schedRow.style.marginTop = "8px";
+    const intSel = el("select", "text-input");
+    [15, 30, 60, 360].forEach((m) => {
+      const o = el("option", "", m >= 60 ? `Every ${m / 60}h` : `Every ${m}m`);
+      o.value = String(m);
+      intSel.appendChild(o);
+    });
+    const retSel = el("select", "text-input");
+    [4, 8, 12, 20].forEach((r) => {
+      const o = el("option", "", `Keep ${r}`);
+      o.value = String(r);
+      retSel.appendChild(o);
+    });
+    const saveSchedBtn = el("button", "glass-widget-btn", "Save Rule");
+    saveSchedBtn.type = "button";
+    schedRow.append(intSel, retSel, saveSchedBtn);
+    snapCard.appendChild(schedRow);
+
+    const labelInp = el("input", "text-input");
+    labelInp.type = "text";
+    labelInp.placeholder = "Snapshot label (optional)";
+    labelInp.style.marginTop = "8px";
+    const snapPassInp = el("input", "text-input");
+    snapPassInp.type = "password";
+    snapPassInp.placeholder = "Optional passphrase (min 6 chars, for PBKDF2 lock)";
+    snapPassInp.style.marginTop = "6px";
+    const createSnapBtn = el("button", "btn btn-primary btn-block", "Create Encrypted Snapshot");
+    createSnapBtn.type = "button";
+    createSnapBtn.style.marginTop = "8px";
+    const snapMsg = el("div", "");
+    snapMsg.style.marginTop = "6px";
+    const snapList = el("div", "vendor-blob-list");
+    snapList.style.marginTop = "8px";
+    snapCard.append(labelInp, snapPassInp, createSnapBtn, snapMsg, snapList);
+
+    let snapCfg = { autoEnabled: true, intervalMinutes: 60, retention: 8, lastBackupAt: null };
+
+    const showSnapMsg = (text, isErr = false) => {
+      clearNode(snapMsg);
+      if (!text) return;
+      snapMsg.appendChild(el("div", `pq-result-box ${isErr ? "tampered" : "verified"}`, text));
+    };
+
+    const renderSnapshotsData = (data) => {
+      if (data?.config) {
+        snapCfg = { ...snapCfg, ...data.config };
+        autoSnapBtn.textContent = snapCfg.autoEnabled ? "Auto On" : "Paused";
+        autoSnapBtn.className = `toggle-btn ${snapCfg.autoEnabled ? "safe" : "warn"}`;
+        intSel.value = String(snapCfg.intervalMinutes);
+        retSel.value = String(snapCfg.retention);
+      }
+      if (data?.persistence) {
+        const ts = data.persistence.persistedUpdatedAt
+          ? data.persistence.persistedUpdatedAt.replace("T", " ").slice(0, 19) + " UTC"
+          : "ready";
+        persistLine.textContent = `Persisted: ${data.persistence.file} (${ts})`;
+      }
+      clearNode(snapList);
+      const items = data?.snapshots || [];
+      if (!items.length) {
+        snapList.appendChild(el("small", "muted-note", "No encrypted snapshots stored yet."));
+        return;
+      }
+      items.forEach((sn) => {
+        const row = el("div", "vendor-blob-row");
+        const meta = el("div", "vendor-blob-meta");
+        const when = (sn.createdAt || "").replace("T", " ").slice(0, 19);
+        const kb = `${Math.max(1, Math.round((sn.bytes || 0) / 1024))} KB`;
+        meta.append(
+          el("strong", "", `${sn.label} · ${sn.reason.toUpperCase()}`),
+          el("small", "mono", `${when} · ${sn.passphraseProtected ? "PBKDF2" : "HKDF"} · ${kb} · ${String(sn.sha256 || "").slice(0, 10)}`)
+        );
+        const acts = el("div", "sensor-btn-group");
+        const restBtn = el("button", "glass-widget-btn", "Restore");
+        restBtn.type = "button";
+        restBtn.onclick = async () => {
+          try {
+            const res = await apiRequest(`/api/backups/${encodeURIComponent(sn.id)}/restore`, {
+              method: "POST",
+              body: JSON.stringify({ passphrase: snapPassInp.value }),
+            });
+            if (res.status) applyState(res.status);
+            renderSnapshotsData(res);
+            showSnapMsg(`Restored '${sn.label}' (pre-restore safety copy saved).`, false);
+          } catch (err) {
+            showSnapMsg(err.message || "Restore failed.", true);
+          }
+        };
+        const dlBtn = el("a", "glass-widget-btn", "↓");
+        dlBtn.href = `/api/backups/${encodeURIComponent(sn.id)}/download`;
+        dlBtn.setAttribute("download", `${sn.id}.enc.json`);
+        dlBtn.style.textDecoration = "none";
+        const delBtn = el("button", "glass-widget-btn", "×");
+        delBtn.type = "button";
+        delBtn.onclick = async () => {
+          try {
+            const res = await apiRequest(`/api/backups/${encodeURIComponent(sn.id)}`, { method: "DELETE" });
+            renderSnapshotsData(res);
+            showSnapMsg("Snapshot deleted.", false);
+          } catch (err) {
+            showSnapMsg(err.message || "Delete failed.", true);
+          }
+        };
+        acts.append(restBtn, dlBtn, delBtn);
+        row.append(meta, acts);
+        snapList.appendChild(row);
+      });
+    };
+
+    const loadSnapshots = () =>
+      apiRequest("/api/backups").then(renderSnapshotsData).catch(() => {});
+
+    autoSnapBtn.onclick = async () => {
+      try {
+        const res = await apiRequest("/api/backups/config", {
+          method: "POST",
+          body: JSON.stringify({ autoEnabled: !snapCfg.autoEnabled }),
+        });
+        renderSnapshotsData(res);
+      } catch (err) {
+        showSnapMsg(err.message || "Update failed.", true);
+      }
+    };
+    saveSchedBtn.onclick = async () => {
+      try {
+        const res = await apiRequest("/api/backups/config", {
+          method: "POST",
+          body: JSON.stringify({
+            intervalMinutes: Number(intSel.value),
+            retention: Number(retSel.value),
+          }),
+        });
+        renderSnapshotsData(res);
+        showSnapMsg("Auto-backup schedule saved to local JSON.", false);
+      } catch (err) {
+        showSnapMsg(err.message || "Save failed.", true);
+      }
+    };
+    createSnapBtn.onclick = async () => {
+      createSnapBtn.disabled = true;
+      try {
+        const res = await apiRequest("/api/backups/create", {
+          method: "POST",
+          body: JSON.stringify({
+            label: labelInp.value.trim() || "Manual Snapshot",
+            passphrase: snapPassInp.value,
+          }),
+        });
+        labelInp.value = "";
+        renderSnapshotsData(res);
+        showSnapMsg(`Snapshot '${res.snapshot.label}' encrypted & stored.`, false);
+      } catch (err) {
+        showSnapMsg(err.message || "Snapshot failed.", true);
+      } finally {
+        createSnapBtn.disabled = false;
+      }
+    };
+
+    loadSnapshots();
+    body.appendChild(snapCard);
 
     // 3. Installable App (PWA) & Offline Cache
     const pwaCard = el("div", "section-block");
@@ -2377,6 +2905,49 @@ function renderSettingsApp(body, titleEl, metaEl) {
       const h = 120;
       const pad = 12;
 
+      const primeColor = sample.isThrottling ? "#ef4444" : "#3b82ff";
+      const effColor = "#10b981";
+      const defs = document.createElementNS(svgNS, "defs");
+
+      const areaGrad = document.createElementNS(svgNS, "linearGradient");
+      areaGrad.setAttribute("id", "cpuPrimeAreaGrad");
+      areaGrad.setAttribute("x1", "0");
+      areaGrad.setAttribute("y1", "0");
+      areaGrad.setAttribute("x2", "0");
+      areaGrad.setAttribute("y2", "1");
+      const sTop = document.createElementNS(svgNS, "stop");
+      sTop.setAttribute("offset", "0%");
+      sTop.setAttribute("stop-color", primeColor);
+      sTop.setAttribute("stop-opacity", "0.38");
+      const sBot = document.createElementNS(svgNS, "stop");
+      sBot.setAttribute("offset", "100%");
+      sBot.setAttribute("stop-color", primeColor);
+      sBot.setAttribute("stop-opacity", "0.02");
+      areaGrad.append(sTop, sBot);
+      defs.appendChild(areaGrad);
+
+      const mkGlowFilter = (id, stdDev) => {
+        const filter = document.createElementNS(svgNS, "filter");
+        filter.setAttribute("id", id);
+        filter.setAttribute("x", "-20%");
+        filter.setAttribute("y", "-40%");
+        filter.setAttribute("width", "140%");
+        filter.setAttribute("height", "180%");
+        const blur = document.createElementNS(svgNS, "feGaussianBlur");
+        blur.setAttribute("stdDeviation", String(stdDev));
+        blur.setAttribute("result", "coloredBlur");
+        const merge = document.createElementNS(svgNS, "feMerge");
+        const m1 = document.createElementNS(svgNS, "feMergeNode");
+        m1.setAttribute("in", "coloredBlur");
+        const m2 = document.createElementNS(svgNS, "feMergeNode");
+        m2.setAttribute("in", "SourceGraphic");
+        merge.append(m1, m2);
+        filter.append(blur, merge);
+        return filter;
+      };
+      defs.append(mkGlowFilter("cpuPrimeGlow", 2.4), mkGlowFilter("cpuEffGlow", 1.5));
+      graph.appendChild(defs);
+
       // Grid lines
       [0.8, 1.6, 2.4, 3.0].forEach((ghz) => {
         const y = h - pad - ((ghz / maxScale) * (h - pad * 2));
@@ -2385,7 +2956,7 @@ function renderSettingsApp(body, titleEl, metaEl) {
         ln.setAttribute("x2", String(w));
         ln.setAttribute("y1", String(y));
         ln.setAttribute("y2", String(y));
-        ln.setAttribute("stroke", "rgba(148,163,184,0.18)");
+        ln.setAttribute("stroke", "rgba(148,163,184,0.16)");
         ln.setAttribute("stroke-dasharray", "3 4");
         graph.appendChild(ln);
       });
@@ -2400,40 +2971,95 @@ function renderSettingsApp(body, titleEl, metaEl) {
       capLine.setAttribute("stroke", sample.isThrottling ? "#ef4444" : "#f59e0b");
       capLine.setAttribute("stroke-width", "1.2");
       capLine.setAttribute("stroke-dasharray", "5 4");
+      if (sample.isThrottling) capLine.setAttribute("class", "telemetry-throttle-pulse");
       graph.appendChild(capLine);
 
-      // Prime frequency curve + gradient area
+      // Prime frequency smooth spline curve + gradient area
       const pts = cpuFreqHistory.map((v, i) => {
         const x = (i / Math.max(1, cpuFreqHistory.length - 1)) * (w - pad * 2) + pad;
         const y = h - pad - ((Math.min(maxScale, v) / maxScale) * (h - pad * 2));
         return [x, y];
       });
-      const polyPts = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+      const yBounds = [pad, h - pad];
+      const primePathD = buildSmoothSplinePath(pts, 0.2, yBounds);
       const areaPath = document.createElementNS(svgNS, "path");
-      areaPath.setAttribute("d", `M${pts[0][0]},${h - pad} L${pts.map(([x, y]) => `${x},${y}`).join(" L")} L${pts[pts.length - 1][0]},${h - pad} Z`);
-      areaPath.setAttribute("fill", sample.isThrottling ? "rgba(239,68,68,0.2)" : "rgba(59,130,255,0.2)");
+      areaPath.setAttribute("d", buildSmoothAreaPath(pts, h - pad, 0.2, yBounds));
+      areaPath.setAttribute("fill", "url(#cpuPrimeAreaGrad)");
       graph.appendChild(areaPath);
 
-      const line = document.createElementNS(svgNS, "polyline");
+      // Ambient outer bloom under prime spline
+      const primeBloom = document.createElementNS(svgNS, "path");
+      primeBloom.setAttribute("d", primePathD);
+      primeBloom.setAttribute("fill", "none");
+      primeBloom.setAttribute("stroke", primeColor);
+      primeBloom.setAttribute("stroke-width", "5.5");
+      primeBloom.setAttribute("stroke-opacity", "0.2");
+      primeBloom.setAttribute("stroke-linecap", "round");
+      primeBloom.setAttribute("stroke-linejoin", "round");
+      graph.appendChild(primeBloom);
+
+      const line = document.createElementNS(svgNS, "path");
+      line.setAttribute("d", primePathD);
       line.setAttribute("fill", "none");
-      line.setAttribute("stroke", sample.isThrottling ? "#ef4444" : "#3b82ff");
+      line.setAttribute("stroke", primeColor);
       line.setAttribute("stroke-width", "2.4");
+      line.setAttribute("stroke-linecap", "round");
       line.setAttribute("stroke-linejoin", "round");
-      line.setAttribute("points", polyPts);
+      line.setAttribute("filter", "url(#cpuPrimeGlow)");
       graph.appendChild(line);
 
-      // Efficiency core curve (scaled ~0.58x)
+      // Efficiency core smooth spline curve (scaled ~0.58x)
       const effPts = cpuFreqHistory.map((v, i) => {
         const x = (i / Math.max(1, cpuFreqHistory.length - 1)) * (w - pad * 2) + pad;
         const y = h - pad - ((Math.min(maxScale, v * 0.58) / maxScale) * (h - pad * 2));
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(" ");
-      const effLine = document.createElementNS(svgNS, "polyline");
+        return [x, y];
+      });
+      const effPathD = buildSmoothSplinePath(effPts, 0.2, yBounds);
+      const effLine = document.createElementNS(svgNS, "path");
+      effLine.setAttribute("d", effPathD);
       effLine.setAttribute("fill", "none");
-      effLine.setAttribute("stroke", "#10b981");
-      effLine.setAttribute("stroke-width", "1.6");
-      effLine.setAttribute("points", effPts);
+      effLine.setAttribute("stroke", effColor);
+      effLine.setAttribute("stroke-width", "1.7");
+      effLine.setAttribute("stroke-linecap", "round");
+      effLine.setAttribute("stroke-linejoin", "round");
+      effLine.setAttribute("filter", "url(#cpuEffGlow)");
       graph.appendChild(effLine);
+
+      // Pulsing live beacon dots at newest telemetry samples
+      if (pts.length > 0) {
+        const [lastX, lastY] = pts[pts.length - 1];
+        const ring = document.createElementNS(svgNS, "circle");
+        ring.setAttribute("cx", lastX.toFixed(1));
+        ring.setAttribute("cy", lastY.toFixed(1));
+        ring.setAttribute("r", "5.5");
+        ring.setAttribute("fill", "none");
+        ring.setAttribute("stroke", primeColor);
+        ring.setAttribute("stroke-width", "1.8");
+        ring.setAttribute("class", "telemetry-pulse-ring");
+        graph.appendChild(ring);
+
+        const dot = document.createElementNS(svgNS, "circle");
+        dot.setAttribute("cx", lastX.toFixed(1));
+        dot.setAttribute("cy", lastY.toFixed(1));
+        dot.setAttribute("r", "3.4");
+        dot.setAttribute("fill", "#f8fafc");
+        dot.setAttribute("stroke", primeColor);
+        dot.setAttribute("stroke-width", "2");
+        dot.setAttribute("class", "telemetry-pulse-dot");
+        graph.appendChild(dot);
+      }
+      if (effPts.length > 0) {
+        const [ex, ey] = effPts[effPts.length - 1];
+        const effDot = document.createElementNS(svgNS, "circle");
+        effDot.setAttribute("cx", ex.toFixed(1));
+        effDot.setAttribute("cy", ey.toFixed(1));
+        effDot.setAttribute("r", "2.5");
+        effDot.setAttribute("fill", effColor);
+        effDot.setAttribute("stroke", "rgba(248,250,252,0.85)");
+        effDot.setAttribute("stroke-width", "1.2");
+        effDot.setAttribute("class", "telemetry-pulse-dot");
+        graph.appendChild(effDot);
+      }
     }
 
     loadSlider.oninput = (e) => {
@@ -3273,7 +3899,9 @@ function renderHardwareSensorsApp(container) {
     streamBadge.className = `sensor-live-badge${sensorPaused ? " paused" : ""}`;
     streamBadge.textContent = sensorPaused ? "PAUSED" : "LIVE · 4 Hz";
     pauseBtn.textContent = sensorPaused ? "Resume" : "Pause";
+    container.classList.toggle("is-paused", sensorPaused);
   };
+  container.classList.toggle("is-paused", sensorPaused);
   const calBtn = el("button", "glass-widget-btn", "Calibrate");
   calBtn.type = "button";
   const actGrp = el("div", "sensor-btn-group");
@@ -3310,6 +3938,26 @@ function renderHardwareSensorsApp(container) {
   ctrlCard.appendChild(calMeta);
   container.appendChild(ctrlCard);
 
+  // Live Sensor Alert Banner (shown when magnetometer or ambient lux threshold fires)
+  const alertBanner = el("div", "sensor-alert-banner");
+  alertBanner.style.display = "none";
+  const alertBannerText = el("div", "sensor-alert-banner-text");
+  const alertBannerTitle = el("strong", "", "Sensor Threshold Alert");
+  const alertBannerDetail = el("small", "mono", "");
+  alertBannerText.append(alertBannerTitle, alertBannerDetail);
+  const alertBannerActions = el("div", "sensor-btn-group");
+  const viewShadeBtn = el("button", "glass-widget-btn", "Shade");
+  viewShadeBtn.type = "button";
+  viewShadeBtn.onclick = () => toggleShade(true);
+  const dismissAlertBtn = el("button", "glass-widget-btn", "Dismiss");
+  dismissAlertBtn.type = "button";
+  dismissAlertBtn.onclick = () => {
+    alertBanner.style.display = "none";
+  };
+  alertBannerActions.append(viewShadeBtn, dismissAlertBtn);
+  alertBanner.append(alertBannerText, alertBannerActions);
+  container.appendChild(alertBanner);
+
   // 1. Magnetometer (Compass Rose + 3-Axis Vector Bars)
   const magCard = el("div", "section-block sensor-viz-card");
   const magHead = el("div", "sensor-card-head");
@@ -3321,6 +3969,8 @@ function renderHardwareSensorsApp(container) {
 
   const magLayout = el("div", "sensor-mag-layout");
   const compassSvg = makeSvg("svg", { viewBox: "0 0 120 120", class: "sensor-compass-svg" });
+  const magAuraRing = makeSvg("circle", { cx: 60, cy: 60, r: 55, fill: "none", stroke: "#38bdf8", "stroke-width": 1.4, opacity: "0.28", class: "compass-aura-ring" });
+  compassSvg.appendChild(magAuraRing);
   compassSvg.appendChild(makeSvg("circle", { cx: 60, cy: 60, r: 52, fill: "rgba(15,23,42,0.55)", stroke: "rgba(148,163,184,0.3)", "stroke-width": 1.5 }));
   compassSvg.appendChild(makeSvg("circle", { cx: 60, cy: 60, r: 36, fill: "none", stroke: "rgba(148,163,184,0.18)", "stroke-dasharray": "3 3" }));
   [
@@ -3402,11 +4052,29 @@ function renderHardwareSensorsApp(container) {
   const gyroAngles = el("div", "sensor-big-metric mono tabular", "P 0.0° · R 0.0°");
   const gyroSub = el("div", "sensor-sub-line mono", "X 0.00 · Y 0.00 · Z 0.00 rad/s");
   const gyroWaveSvg = makeSvg("svg", { viewBox: "0 0 180 54", class: "sensor-wave-svg" });
-  gyroWaveSvg.appendChild(makeSvg("line", { x1: 0, y1: 27, x2: 180, y2: 27, stroke: "rgba(148,163,184,0.22)", "stroke-dasharray": "3 3" }));
-  const waveX = makeSvg("polyline", { fill: "none", stroke: "#38bdf8", "stroke-width": 1.8, points: "" });
-  const waveY = makeSvg("polyline", { fill: "none", stroke: "#34d399", "stroke-width": 1.8, points: "" });
-  const waveZ = makeSvg("polyline", { fill: "none", stroke: "#c084fc", "stroke-width": 1.8, points: "" });
-  gyroWaveSvg.append(waveX, waveY, waveZ);
+  const waveDefs = makeSvg("defs");
+  const waveGlow = makeSvg("filter", { id: "sensorWaveGlow", x: "-10%", y: "-40%", width: "120%", height: "180%" });
+  waveGlow.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "1.6", result: "blur" }));
+  const waveMerge = makeSvg("feMerge");
+  waveMerge.append(makeSvg("feMergeNode", { in: "blur" }), makeSvg("feMergeNode", { in: "SourceGraphic" }));
+  waveGlow.appendChild(waveMerge);
+  const waveXGrad = makeSvg("linearGradient", { id: "gyroWaveXGrad", x1: "0", y1: "0", x2: "0", y2: "1" });
+  waveXGrad.append(
+    makeSvg("stop", { offset: "0%", "stop-color": "#38bdf8", "stop-opacity": "0.24" }),
+    makeSvg("stop", { offset: "100%", "stop-color": "#38bdf8", "stop-opacity": "0.01" })
+  );
+  waveDefs.append(waveGlow, waveXGrad);
+  gyroWaveSvg.appendChild(waveDefs);
+  gyroWaveSvg.appendChild(makeSvg("line", { x1: 0, y1: 27, x2: 180, y2: 27, stroke: "rgba(148,163,184,0.2)", "stroke-dasharray": "3 3" }));
+  const waveXArea = makeSvg("path", { d: "", fill: "url(#gyroWaveXGrad)" });
+  const waveX = makeSvg("path", { d: "", fill: "none", stroke: "#38bdf8", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", filter: "url(#sensorWaveGlow)" });
+  const waveY = makeSvg("path", { d: "", fill: "none", stroke: "#34d399", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", filter: "url(#sensorWaveGlow)" });
+  const waveZ = makeSvg("path", { d: "", fill: "none", stroke: "#c084fc", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", filter: "url(#sensorWaveGlow)" });
+  const gyroPulseRing = makeSvg("circle", { cx: 175, cy: 27, r: 4.5, fill: "none", stroke: "#38bdf8", "stroke-width": 1.4, class: "telemetry-pulse-ring", opacity: "0" });
+  const gyroDotX = makeSvg("circle", { cx: 175, cy: 27, r: 2.6, fill: "#e0f2fe", stroke: "#38bdf8", "stroke-width": 1.4, class: "telemetry-pulse-dot", opacity: "0" });
+  const gyroDotY = makeSvg("circle", { cx: 175, cy: 27, r: 2.2, fill: "#34d399", class: "telemetry-pulse-dot", opacity: "0" });
+  const gyroDotZ = makeSvg("circle", { cx: 175, cy: 27, r: 2.2, fill: "#c084fc", class: "telemetry-pulse-dot", opacity: "0" });
+  gyroWaveSvg.append(waveXArea, waveX, waveY, waveZ, gyroPulseRing, gyroDotX, gyroDotY, gyroDotZ);
   gyroStats.append(gyroAngles, gyroSub, gyroWaveSvg);
   gyroLayout.append(horizonSvg, gyroStats);
   gyroCard.appendChild(gyroLayout);
@@ -3427,8 +4095,16 @@ function renderHardwareSensorsApp(container) {
 
   const luxLayout = el("div", "sensor-lux-layout");
   const luxArcSvg = makeSvg("svg", { viewBox: "0 0 180 96", class: "sensor-lux-svg" });
-  luxArcSvg.appendChild(makeSvg("path", { d: "M 18 82 A 72 72 0 0 1 162 82", fill: "none", stroke: "rgba(148,163,184,0.22)", "stroke-width": 12, "stroke-linecap": "round" }));
-  const luxArcFill = makeSvg("path", { d: "M 18 82 A 72 72 0 0 1 162 82", fill: "none", stroke: "#fbbf24", "stroke-width": 12, "stroke-linecap": "round", "stroke-dasharray": "226", "stroke-dashoffset": "120" });
+  const luxArcDefs = makeSvg("defs");
+  const luxArcGlow = makeSvg("filter", { id: "luxArcGlow", x: "-25%", y: "-25%", width: "150%", height: "150%" });
+  luxArcGlow.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "2.4", result: "blur" }));
+  const luxArcMerge = makeSvg("feMerge");
+  luxArcMerge.append(makeSvg("feMergeNode", { in: "blur" }), makeSvg("feMergeNode", { in: "SourceGraphic" }));
+  luxArcGlow.appendChild(luxArcMerge);
+  luxArcDefs.appendChild(luxArcGlow);
+  luxArcSvg.appendChild(luxArcDefs);
+  luxArcSvg.appendChild(makeSvg("path", { d: "M 18 82 A 72 72 0 0 1 162 82", fill: "none", stroke: "rgba(148,163,184,0.2)", "stroke-width": 12, "stroke-linecap": "round" }));
+  const luxArcFill = makeSvg("path", { d: "M 18 82 A 72 72 0 0 1 162 82", fill: "none", stroke: "#fbbf24", "stroke-width": 12, "stroke-linecap": "round", "stroke-dasharray": "226", "stroke-dashoffset": "120", filter: "url(#luxArcGlow)", style: "transition: stroke-dashoffset 0.35s cubic-bezier(0.22,1,0.36,1), stroke 0.35s ease;" });
   luxArcSvg.appendChild(luxArcFill);
   const luxArcVal = makeSvg("text", { x: 90, y: 68, "text-anchor": "middle", fill: "#f8fafc", "font-size": "22", "font-weight": "700" });
   luxArcVal.textContent = "340";
@@ -3439,9 +4115,24 @@ function renderHardwareSensorsApp(container) {
   const luxMeta = el("div", "sensor-lux-meta");
   const luxBrightLine = el("div", "kv-line mono", "Auto-Brightness: 72%");
   const luxHistSvg = makeSvg("svg", { viewBox: "0 0 160 44", class: "sensor-wave-svg" });
-  const luxHistArea = makeSvg("path", { d: "", fill: "rgba(251,191,36,0.18)" });
-  const luxHistLine = makeSvg("polyline", { fill: "none", stroke: "#fbbf24", "stroke-width": 1.8, points: "" });
-  luxHistSvg.append(luxHistArea, luxHistLine);
+  const luxHistDefs = makeSvg("defs");
+  const luxHistGrad = makeSvg("linearGradient", { id: "luxHistGrad", x1: "0", y1: "0", x2: "0", y2: "1" });
+  const luxStopTop = makeSvg("stop", { offset: "0%", "stop-color": "#fbbf24", "stop-opacity": "0.34" });
+  const luxStopBot = makeSvg("stop", { offset: "100%", "stop-color": "#fbbf24", "stop-opacity": "0.02" });
+  luxHistGrad.append(luxStopTop, luxStopBot);
+  const luxHistGlow = makeSvg("filter", { id: "luxHistGlow", x: "-10%", y: "-40%", width: "120%", height: "180%" });
+  luxHistGlow.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "1.6", result: "blur" }));
+  const luxHistMerge = makeSvg("feMerge");
+  luxHistMerge.append(makeSvg("feMergeNode", { in: "blur" }), makeSvg("feMergeNode", { in: "SourceGraphic" }));
+  luxHistGlow.appendChild(luxHistMerge);
+  luxHistDefs.append(luxHistGrad, luxHistGlow);
+  luxHistSvg.appendChild(luxHistDefs);
+  const luxHistArea = makeSvg("path", { d: "", fill: "url(#luxHistGrad)" });
+  const luxThreshLine = makeSvg("line", { x1: 0, y1: 12, x2: 160, y2: 12, stroke: "rgba(239,68,68,0.65)", "stroke-width": 1, "stroke-dasharray": "3 3", opacity: "0" });
+  const luxHistLine = makeSvg("path", { d: "", fill: "none", stroke: "#fbbf24", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", filter: "url(#luxHistGlow)" });
+  const luxPulseRing = makeSvg("circle", { cx: 155, cy: 22, r: 4.5, fill: "none", stroke: "#fbbf24", "stroke-width": 1.4, class: "telemetry-pulse-ring", opacity: "0" });
+  const luxPulseDot = makeSvg("circle", { cx: 155, cy: 22, r: 2.6, fill: "#fef3c7", stroke: "#fbbf24", "stroke-width": 1.4, class: "telemetry-pulse-dot", opacity: "0" });
+  luxHistSvg.append(luxHistArea, luxThreshLine, luxHistLine, luxPulseRing, luxPulseDot);
   luxMeta.append(luxBrightLine, luxHistSvg);
   luxLayout.append(luxArcSvg, luxMeta);
   luxCard.appendChild(luxLayout);
@@ -3480,6 +4171,141 @@ function renderHardwareSensorsApp(container) {
   luxCard.appendChild(luxSliderWrap);
   container.appendChild(luxCard);
 
+  // 3b. Custom Sensor Alert Thresholds (Magnetometer + Ambient Lux Spikes)
+  const alertCard = el("div", "section-block sensor-viz-card");
+  const alertHead = el("div", "sensor-card-head");
+  const alertTitle = el("div", "section-title", "Custom Alert Thresholds");
+  alertTitle.style.margin = "0";
+  const alertEnableBtn = el("button", "toggle-btn safe", "Alerts On");
+  alertEnableBtn.type = "button";
+  alertHead.append(alertTitle, alertEnableBtn);
+  alertCard.appendChild(alertHead);
+  alertCard.appendChild(
+    el("small", "muted-note", "Triggers a notification shade alert & audit event on unexpected spikes.")
+  );
+
+  let alertCfg = { enabled: true, magThresholdUt: 78, luxThresholdLx: 2500, cooldownSec: 12 };
+  let alertControlsDirty = false;
+
+  const mkThresholdSlider = (label, min, max, step, val, unit) => {
+    const wrap = el("div", "cpu-control-row");
+    wrap.style.marginTop = "6px";
+    const row = el("div", "slider-label-row");
+    const valEl = el("span", "mono tabular", `${val} ${unit}`);
+    row.append(el("small", "", label), valEl);
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(val);
+    input.oninput = () => {
+      alertControlsDirty = true;
+      valEl.textContent = `${input.value} ${unit}`;
+    };
+    wrap.append(row, input);
+    return { wrap, input, valEl };
+  };
+
+  const magThreshCtrl = mkThresholdSlider("Magnetometer Interference Limit", 50, 250, 2, alertCfg.magThresholdUt, "µT");
+  const luxThreshCtrl = mkThresholdSlider("Ambient Light Spike Limit", 100, 10000, 50, alertCfg.luxThresholdLx, "lux");
+  const coolCtrl = mkThresholdSlider("Alert Cooldown", 5, 120, 5, alertCfg.cooldownSec, "s");
+  alertCard.append(magThreshCtrl.wrap, luxThreshCtrl.wrap, coolCtrl.wrap);
+
+  const alertBtnRow = el("div", "sensor-alert-actions");
+  const saveThreshBtn = el("button", "btn btn-primary", "Save Thresholds");
+  saveThreshBtn.type = "button";
+  const resetThreshBtn = el("button", "glass-widget-btn", "Defaults");
+  resetThreshBtn.type = "button";
+  const clearAlertsBtn = el("button", "glass-widget-btn", "Clear Log");
+  clearAlertsBtn.type = "button";
+  const alertSaveStatus = el("small", "muted-note mono", "");
+  alertBtnRow.append(saveThreshBtn, resetThreshBtn, clearAlertsBtn, alertSaveStatus);
+  alertCard.appendChild(alertBtnRow);
+
+  const alertLogWrap = el("div", "sensor-alert-log");
+  alertCard.appendChild(alertLogWrap);
+
+  const renderAlertLog = (items) => {
+    clearNode(alertLogWrap);
+    if (!Array.isArray(items) || items.length === 0) {
+      alertLogWrap.appendChild(el("small", "muted-note", "No threshold alerts triggered yet."));
+      return;
+    }
+    items.slice(0, 5).forEach((entry) => {
+      const row = el("div", "sensor-alert-log-row");
+      const tag = el("span", `sensor-pill ${entry.type === "magnetometer" ? "warn" : "ok"}`, entry.type === "magnetometer" ? "MAG" : "LUX");
+      const msg = el("span", "sensor-alert-log-msg", entry.title);
+      const ts = el("small", "mono muted-note", entry.time || "");
+      row.append(tag, msg, ts);
+      alertLogWrap.appendChild(row);
+    });
+  };
+
+  const syncAlertControls = (cfg, force = false) => {
+    if (!cfg) return;
+    alertCfg = { ...alertCfg, ...cfg };
+    alertEnableBtn.textContent = alertCfg.enabled ? "Alerts On" : "Muted";
+    alertEnableBtn.className = `toggle-btn ${alertCfg.enabled ? "safe" : "warn"}`;
+    if (force || !alertControlsDirty) {
+      magThreshCtrl.input.value = String(alertCfg.magThresholdUt);
+      magThreshCtrl.valEl.textContent = `${alertCfg.magThresholdUt} µT`;
+      luxThreshCtrl.input.value = String(alertCfg.luxThresholdLx);
+      luxThreshCtrl.valEl.textContent = `${alertCfg.luxThresholdLx} lux`;
+      coolCtrl.input.value = String(alertCfg.cooldownSec);
+      coolCtrl.valEl.textContent = `${alertCfg.cooldownSec} s`;
+      alertControlsDirty = false;
+    }
+  };
+
+  const saveAlertConfig = async (patch) => {
+    saveThreshBtn.disabled = true;
+    alertSaveStatus.textContent = "Saving…";
+    try {
+      const res = await apiRequest("/api/sensors/alerts", {
+        method: "POST",
+        body: JSON.stringify(patch),
+      });
+      syncAlertControls(res.config, true);
+      renderAlertLog(res.recentAlerts || []);
+      if (res.status) applyState(res.status);
+      if (res.telemetry) updateVisuals(res.telemetry);
+      alertSaveStatus.textContent = "Saved";
+      setTimeout(() => {
+        if (alertSaveStatus.textContent === "Saved") alertSaveStatus.textContent = "";
+      }, 1800);
+    } catch (err) {
+      alertSaveStatus.textContent = err.message || "Error";
+    } finally {
+      saveThreshBtn.disabled = false;
+    }
+  };
+
+  alertEnableBtn.onclick = () => saveAlertConfig({ enabled: !alertCfg.enabled });
+  saveThreshBtn.onclick = () =>
+    saveAlertConfig({
+      magThresholdUt: Number(magThreshCtrl.input.value),
+      luxThresholdLx: Number(luxThreshCtrl.input.value),
+      cooldownSec: Number(coolCtrl.input.value),
+    });
+  resetThreshBtn.onclick = () =>
+    saveAlertConfig({ enabled: true, magThresholdUt: 78, luxThresholdLx: 2500, cooldownSec: 12 });
+  clearAlertsBtn.onclick = async () => {
+    const res = await apiRequest("/api/sensors/alerts/clear", { method: "POST" });
+    renderAlertLog(res.recentAlerts || []);
+    alertBanner.style.display = "none";
+    if (res.status) applyState(res.status);
+  };
+
+  apiRequest("/api/sensors/alerts")
+    .then((res) => {
+      syncAlertControls(res.config, true);
+      renderAlertLog(res.recentAlerts || []);
+    })
+    .catch(() => {});
+
+  container.appendChild(alertCard);
+
   // 4. Privacy & Anti-Fingerprinting Sensor Hardening
   const privCard = el("div", "section-block");
   const noiseBtn = makeToggleRow(
@@ -3496,6 +4322,77 @@ function renderHardwareSensorsApp(container) {
   );
   privCard.appendChild(noiseBtn);
   container.appendChild(privCard);
+
+  // Automated Pre-ROM Sensor Accuracy Test Suite
+  const suiteCard = el("div", "section-block");
+  const suiteHeader = el("div", "row");
+  const suiteTitleCol = el("div", "row-label");
+  suiteTitleCol.append(
+    el("span", "", "Pre-ROM Accuracy Suite"),
+    el("small", "", "Verifies magnetometer, gyroscope & ambient light bounds")
+  );
+  const runSuiteBtn = el("button", "btn btn-primary", "Run Tests");
+  runSuiteBtn.type = "button";
+  suiteHeader.append(suiteTitleCol, runSuiteBtn);
+  suiteCard.appendChild(suiteHeader);
+
+  const suiteOut = el("div", "");
+  suiteOut.style.marginTop = "8px";
+  suiteOut.style.display = "flex";
+  suiteOut.style.flexDirection = "column";
+  suiteOut.style.gap = "6px";
+  suiteOut.appendChild(el("p", "muted-note", "Click Run Tests to validate accuracy before ROM compilation."));
+  suiteCard.appendChild(suiteOut);
+
+  const renderSuiteReport = (report) => {
+    clearNode(suiteOut);
+    if (!report) {
+      suiteOut.appendChild(el("p", "muted-note", "No sensor verification report yet."));
+      return;
+    }
+    const summary = el(
+      "div",
+      "muted-note",
+      `${report.passed ? "PASS" : "FAIL"} · ${report.totalChecks - report.failedChecks}/${report.totalChecks} checks passed · ${report.durationMs}ms · ${report.ranAt}`
+    );
+    summary.style.fontWeight = "700";
+    summary.style.color = report.passed ? "#34d399" : "#f87171";
+    suiteOut.appendChild(summary);
+
+    Object.entries(report.sensors || {}).forEach(([sensor, counts]) => {
+      const ok = counts.failed === 0;
+      const line = el("div", "muted-note", `${ok ? "✓" : "✗"} ${sensor}: ${counts.passed} passed, ${counts.failed} failed`);
+      line.style.color = ok ? "#cbd5e1" : "#fca5a5";
+      suiteOut.appendChild(line);
+    });
+    (report.checks || []).forEach((c) => {
+      const row = el("div", "muted-note", `${c.passed ? "·" : "!"} ${c.name} — ${c.detail}`);
+      row.style.fontSize = "11px";
+      row.style.color = c.passed ? "#94a3b8" : "#f87171";
+      suiteOut.appendChild(row);
+    });
+  };
+
+  runSuiteBtn.onclick = async () => {
+    runSuiteBtn.disabled = true;
+    runSuiteBtn.textContent = "Testing…";
+    try {
+      const report = await apiRequest("/api/sensors/verify", { method: "POST" });
+      renderSuiteReport(report);
+    } catch (err) {
+      clearNode(suiteOut);
+      suiteOut.appendChild(el("p", "muted-note", err.message || "Sensor verification failed"));
+    } finally {
+      runSuiteBtn.disabled = false;
+      runSuiteBtn.textContent = "Run Tests";
+    }
+  };
+  apiRequest("/api/sensors/verify/latest")
+    .then((res) => {
+      if (res?.ran && res.report) renderSuiteReport(res.report);
+    })
+    .catch(() => {});
+  container.appendChild(suiteCard);
 
   calBtn.onclick = async () => {
     calBtn.disabled = true;
@@ -3521,10 +4418,13 @@ function renderHardwareSensorsApp(container) {
 
     // Magnetometer
     const mag = sample.magnetometer;
+    const magLimit = sample.alerts?.config?.magThresholdUt ?? mag.thresholdUt ?? 78;
     needleGroup.setAttribute("transform", `rotate(${mag.headingDeg} 60 60)`);
     magReadout.textContent = `${mag.headingDeg}° · ${mag.magnitude.toFixed(1)} µT`;
-    magBadge.textContent = mag.interference ? "Magnetic Interference" : "Normal Field";
+    magBadge.textContent = mag.interference ? `Interference (> ${magLimit} µT)` : `Normal (≤ ${magLimit} µT)`;
     magBadge.className = `sensor-pill ${mag.interference ? "warn" : "ok"}`;
+    magAuraRing.setAttribute("stroke", mag.interference ? "#ef4444" : "#38bdf8");
+    magAuraRing.setAttribute("class", `compass-aura-ring${mag.interference ? " compass-interference-pulse" : ""}`);
     const pct = (v) => `${Math.max(4, Math.min(100, (Math.abs(v) / 110) * 100))}%`;
     magX.fill.style.width = pct(mag.x);
     magY.fill.style.width = pct(mag.y);
@@ -3546,29 +4446,55 @@ function renderHardwareSensorsApp(container) {
     gyroSub.textContent = `X ${gyro.x.toFixed(2)} · Y ${gyro.y.toFixed(2)} · Z ${gyro.z.toFixed(2)} rad/s`;
 
     gyroHistory = [...gyroHistory.slice(-27), { x: gyro.x, y: gyro.y, z: gyro.z }];
-    const mapWave = (key) =>
-      gyroHistory
-        .map((pt, i) => {
-          const x = (i / Math.max(1, gyroHistory.length - 1)) * 180;
-          const y = 27 - Math.max(-1.6, Math.min(1.6, pt[key])) * 14.5;
-          return `${x.toFixed(1)},${y.toFixed(1)}`;
-        })
-        .join(" ");
-    waveX.setAttribute("points", mapWave("x"));
-    waveY.setAttribute("points", mapWave("y"));
-    waveZ.setAttribute("points", mapWave("z"));
+    const mapWavePts = (key) =>
+      gyroHistory.map((pt, i) => {
+        const x = (i / Math.max(1, gyroHistory.length - 1)) * 166 + 5;
+        const y = 27 - Math.max(-1.6, Math.min(1.6, pt[key])) * 13.5;
+        return [x, y];
+      });
+    const ptsX = mapWavePts("x");
+    const ptsY = mapWavePts("y");
+    const ptsZ = mapWavePts("z");
+    waveX.setAttribute("d", buildSmoothSplinePath(ptsX, 0.21, [5, 49]));
+    waveXArea.setAttribute("d", buildSmoothAreaPath(ptsX, 27, 0.21, [5, 49]));
+    waveY.setAttribute("d", buildSmoothSplinePath(ptsY, 0.21, [5, 49]));
+    waveZ.setAttribute("d", buildSmoothSplinePath(ptsZ, 0.21, [5, 49]));
+    if (ptsX.length > 0) {
+      const [lx, ly] = ptsX[ptsX.length - 1];
+      gyroPulseRing.setAttribute("cx", lx.toFixed(1));
+      gyroPulseRing.setAttribute("cy", ly.toFixed(1));
+      gyroPulseRing.setAttribute("opacity", gyro.gated ? "0" : "0.85");
+      gyroDotX.setAttribute("cx", lx.toFixed(1));
+      gyroDotX.setAttribute("cy", ly.toFixed(1));
+      gyroDotX.setAttribute("opacity", "1");
+      const [yx, yy] = ptsY[ptsY.length - 1];
+      gyroDotY.setAttribute("cx", yx.toFixed(1));
+      gyroDotY.setAttribute("cy", yy.toFixed(1));
+      gyroDotY.setAttribute("opacity", "1");
+      const [zx, zy] = ptsZ[ptsZ.length - 1];
+      gyroDotZ.setAttribute("cx", zx.toFixed(1));
+      gyroDotZ.setAttribute("cy", zy.toFixed(1));
+      gyroDotZ.setAttribute("opacity", "1");
+    }
 
     // Ambient Light
     const als = sample.ambientLight;
-    luxZoneTag.textContent = als.zone;
-    luxZoneTag.className = `sensor-pill ${als.lux > 3000 ? "warn" : "ok"}`;
+    const luxLimit = sample.alerts?.config?.luxThresholdLx ?? als.thresholdLx ?? 2500;
+    const isLuxSpike = als.lux > luxLimit;
+    luxZoneTag.textContent = isLuxSpike ? `${als.zone} · SPIKE` : als.zone;
+    luxZoneTag.className = `sensor-pill ${isLuxSpike || als.lux > 3000 ? "warn" : "ok"}`;
     luxArcVal.textContent = String(als.lux);
     luxArcUnit.textContent = `lux · ${als.colorTempK}K`;
     const arcNorm = Math.max(0.03, Math.min(1, Math.log10(als.lux + 1) / Math.log10(6001)));
     luxArcFill.setAttribute("stroke-dashoffset", String(Math.round(226 * (1 - arcNorm))));
-    const arcColor = als.lux < 80 ? "#6366f1" : als.lux < 600 ? "#fbbf24" : als.lux < 2500 ? "#f59e0b" : "#38bdf8";
+    const arcColor = isLuxSpike ? "#ef4444" : als.lux < 80 ? "#6366f1" : als.lux < 600 ? "#fbbf24" : als.lux < 2500 ? "#f59e0b" : "#38bdf8";
     luxArcFill.setAttribute("stroke", arcColor);
-    luxBrightLine.textContent = `Auto-Brightness: ${als.autoBrightnessPct}%`;
+    luxStopTop.setAttribute("stop-color", arcColor);
+    luxStopBot.setAttribute("stop-color", arcColor);
+    luxHistLine.setAttribute("stroke", arcColor);
+    luxPulseRing.setAttribute("stroke", arcColor);
+    luxPulseDot.setAttribute("stroke", arcColor);
+    luxBrightLine.textContent = `Auto-Brightness: ${als.autoBrightnessPct}% · Limit: ${luxLimit} lux`;
     if (sample.luxOverride !== null) {
       luxLabelVal.textContent = `${sample.luxOverride} lux`;
     } else {
@@ -3576,15 +4502,45 @@ function renderHardwareSensorsApp(container) {
     }
 
     luxHistory = [...luxHistory.slice(-23), als.lux];
-    const maxLux = Math.max(100, ...luxHistory);
+    const maxLux = Math.max(100, ...luxHistory, isLuxSpike ? luxLimit * 1.15 : 0);
     const lPts = luxHistory.map((v, i) => {
-      const x = (i / Math.max(1, luxHistory.length - 1)) * 160;
-      const y = 40 - (v / maxLux) * 34;
+      const x = (i / Math.max(1, luxHistory.length - 1)) * 146 + 5;
+      const y = 38 - (v / maxLux) * 30;
       return [x, y];
     });
-    luxHistLine.setAttribute("points", lPts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
+    if (luxLimit <= maxLux) {
+      const ty = Math.max(5, Math.min(39, 38 - (luxLimit / maxLux) * 30));
+      luxThreshLine.setAttribute("y1", ty.toFixed(1));
+      luxThreshLine.setAttribute("y2", ty.toFixed(1));
+      luxThreshLine.setAttribute("opacity", "0.85");
+    } else {
+      luxThreshLine.setAttribute("opacity", "0");
+    }
+    luxHistLine.setAttribute("d", buildSmoothSplinePath(lPts, 0.21, [6, 38]));
     if (lPts.length > 0) {
-      luxHistArea.setAttribute("d", `M${lPts[0][0].toFixed(1)},42 L${lPts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" L")} L${lPts[lPts.length - 1][0].toFixed(1)},42 Z`);
+      luxHistArea.setAttribute("d", buildSmoothAreaPath(lPts, 42, 0.21, [6, 38]));
+      const [lx, ly] = lPts[lPts.length - 1];
+      luxPulseRing.setAttribute("cx", lx.toFixed(1));
+      luxPulseRing.setAttribute("cy", ly.toFixed(1));
+      luxPulseRing.setAttribute("opacity", "0.85");
+      luxPulseDot.setAttribute("cx", lx.toFixed(1));
+      luxPulseDot.setAttribute("cy", ly.toFixed(1));
+      luxPulseDot.setAttribute("opacity", "1");
+    }
+
+    // Sync custom alert thresholds, recent log & live banner
+    if (sample.alerts) {
+      syncAlertControls(sample.alerts.config, false);
+      renderAlertLog(sample.alerts.recent || []);
+      const triggered = sample.alerts.triggered || [];
+      if (triggered.length > 0) {
+        const latest = triggered[0];
+        alertBannerTitle.textContent =
+          latest.type === "magnetometer" ? "Magnetometer Interference Alert" : "Ambient Light Spike Alert";
+        alertBannerDetail.textContent = latest.title;
+        alertBanner.style.display = "flex";
+        apiRequest("/api/status").then(applyState).catch(() => {});
+      }
     }
   }
 
@@ -3813,10 +4769,22 @@ function renderAuditTimelineSection(container) {
       wrapper.appendChild(svg);
 
       const legend = el("div", "audit-legend-row");
+      const exportWrap = el("div", "sensor-btn-group");
+      exportWrap.style.marginLeft = "auto";
+      const dlJson = el("a", "glass-widget-btn", "JSON");
+      dlJson.href = `/api/permissions/audit-timeline/export?format=json&filter=${encodeURIComponent(auditTimelineFilter)}`;
+      dlJson.setAttribute("download", "callidus-audit-report.json");
+      dlJson.style.textDecoration = "none";
+      const dlCsv = el("a", "glass-widget-btn", "CSV");
+      dlCsv.href = `/api/permissions/audit-timeline/export?format=csv&filter=${encodeURIComponent(auditTimelineFilter)}`;
+      dlCsv.setAttribute("download", "callidus-audit-report.csv");
+      dlCsv.style.textDecoration = "none";
+      exportWrap.append(dlJson, dlCsv);
       legend.append(
         el("span", "audit-leg blocked", "■ Blocked"),
         el("span", "audit-leg allowed", "■ Allowed"),
-        el("span", "muted-note", auditTimelineHour !== null ? `Filtering ${String(auditTimelineHour).padStart(2, "0")}:00 UTC` : "Tap any hour bar")
+        el("span", "muted-note", auditTimelineHour !== null ? `${String(auditTimelineHour).padStart(2, "0")}:00 UTC` : "Tap bar"),
+        exportWrap
       );
       wrapper.appendChild(legend);
 
@@ -5236,6 +6204,35 @@ function openApp(appId, bypassLock = false) {
       dlLink.style.textDecoration = "none";
       dlLink.style.marginTop = "8px";
       noteBlock.appendChild(dlLink);
+
+      const lintBtn = el("button", "btn btn-secondary btn-block", "Run SELinux Policy Lint & Audit");
+      lintBtn.type = "button";
+      lintBtn.style.marginTop = "8px";
+      const lintOut = el("div", "");
+      lintOut.style.marginTop = "8px";
+      lintBtn.onclick = async () => {
+        lintBtn.disabled = true;
+        lintBtn.textContent = "Auditing SELinux policy…";
+        try {
+          const rep = await apiRequest("/api/platform/sepolicy-lint", { method: "POST" });
+          clearNode(lintOut);
+          const negCaught = (rep.negativeSelfTests || []).filter((t) => t.caught).length;
+          const negTotal = (rep.negativeSelfTests || []).length;
+          const box = el(
+            "div",
+            `pq-result-box ${rep.passed ? "verified" : "tampered"}`,
+            `SELinux Lint ${rep.passed ? "PASS" : "FAIL"} · ${rep.totalChecks - (rep.checks || []).filter((c) => !c.passed).length}/${rep.totalChecks} checks · ${negCaught}/${negTotal} fault-injection violations caught`
+          );
+          lintOut.appendChild(box);
+        } catch (err) {
+          clearNode(lintOut);
+          lintOut.appendChild(el("div", "pq-result-box tampered", err.message || "SELinux lint failed"));
+        } finally {
+          lintBtn.disabled = false;
+          lintBtn.textContent = "Run SELinux Policy Lint & Audit";
+        }
+      };
+      noteBlock.append(lintBtn, lintOut);
       body.appendChild(noteBlock);
 
       const loadWrap = el("div", "");

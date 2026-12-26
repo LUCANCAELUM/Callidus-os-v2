@@ -4696,13 +4696,20 @@ body.theme-light .cpu-graph-svg {
   width: 100%;
   height: 46px;
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.42);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: inset 0 1px 10px rgba(2, 6, 23, 0.45);
+  overflow: hidden;
+}
+body.theme-light .sensor-wave-svg {
+  background: rgba(241, 245, 249, 0.92);
+  box-shadow: inset 0 1px 6px rgba(15, 23, 42, 0.08);
 }
 .sensor-lux-svg {
   width: 148px;
   height: 82px;
   flex-shrink: 0;
+  overflow: visible;
 }
 .sensor-lux-meta {
   flex: 1;
@@ -4710,6 +4717,161 @@ body.theme-light .cpu-graph-svg {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+@keyframes telemetryPulseRing {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.92;
+  }
+  70% {
+    transform: scale(1.95);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.95);
+    opacity: 0;
+  }
+}
+
+@keyframes telemetryPulseDot {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 1.5px rgba(248, 250, 252, 0.45));
+  }
+  50% {
+    transform: scale(1.22);
+    filter: drop-shadow(0 0 5px rgba(248, 250, 252, 0.85));
+  }
+}
+
+@keyframes compassInterferencePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.42;
+    stroke-width: 1.8;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.95;
+    stroke-width: 2.8;
+  }
+}
+
+@keyframes telemetryThrottlePulse {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.telemetry-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: telemetryPulseRing 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.telemetry-pulse-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: telemetryPulseDot 1.9s ease-in-out infinite;
+}
+
+.compass-aura-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: stroke 0.3s ease, opacity 0.3s ease;
+}
+
+.compass-interference-pulse {
+  animation: compassInterferencePulse 1.35s ease-in-out infinite;
+  filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.65));
+}
+
+.telemetry-throttle-pulse {
+  animation: telemetryThrottlePulse 1.1s ease-in-out infinite;
+}
+
+.is-paused .telemetry-pulse-ring,
+.is-paused .telemetry-pulse-dot,
+.is-paused .compass-interference-pulse {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .telemetry-pulse-ring,
+  .telemetry-pulse-dot,
+  .compass-interference-pulse,
+  .telemetry-throttle-pulse {
+    animation: none;
+  }
+}
+
+/* Custom Sensor Alert Thresholds & Notification Banner */
+.sensor-alert-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.48);
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.16);
+}
+.sensor-alert-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sensor-alert-banner-text strong {
+  font-size: 11px;
+  color: #fca5a5;
+}
+.sensor-alert-banner-text small {
+  font-size: 9.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sensor-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.sensor-alert-log {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  padding-top: 8px;
+}
+.sensor-alert-log-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+}
+.sensor-alert-log-msg {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sensor-alert-notif-card {
+  border-color: rgba(245, 158, 11, 0.55) !important;
+  box-shadow: inset 3px 0 0 #f59e0b;
 }
 
 /* PWA Offline Banner & Install Modal */

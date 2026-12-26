@@ -26,17 +26,18 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_COPY_FILES += \
     device/callidus/common/init.callidus.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.callidus.rc
 
-# Implemented Callidus Starter System Modules (os-build/android/)
+# Implemented Callidus Starter System Modules (os-build/android/ & os-build/daemons/)
 PRODUCT_PACKAGES += \
     CallidusLauncher \
     CallidusShieldService \
-    privapp-permissions-callidus.xml
+    privapp-permissions-callidus.xml \
+    callidus_mixnet_daemon \
+    callidus_sanitizer_service \
+    callidus_vault_daemon
 
 # Optional Password Manager (enable after running scripts/02b_build_keepassdx.sh)
 # PRODUCT_PACKAGES += KeePassDX
 
-# Roadmap Native Daemons (uncomment once Kotlin/Rust implementations are added)
+# Roadmap Modules (uncomment once implementations are added)
 # PRODUCT_PACKAGES += \
-#     CallidusMixnetRouter \
-#     CallidusSanitizer \
 #     CallidusPlaySandbox

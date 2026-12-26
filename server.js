@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createPhoneStore, registerPhoneRoutes } from "./phone-store.js";
 
@@ -956,8 +956,22 @@ function createOsState() {
       calibratedAt: "Boot",
       sampleSeq: 0,
       gyroBiasMs: 0.012,
+      alertConfig: {
+        enabled: true,
+        magThresholdUt: 78,
+        luxThresholdLx: 2500,
+        cooldownSec: 12,
+      },
+      alertState: {
+        lastMagAlertAt: 0,
+        lastLuxAlertAt: 0,
+        activeMagAlert: false,
+        activeLuxAlert: false,
+        recentAlerts: [],
+      },
     },
     auditTimeline: createInitialAuditTimeline(),
+    profiles: createDefaultProfiles(),
     antiFingerprint: {
       normalizeWebGL: true,
       normalizeFonts: true,
@@ -994,6 +1008,153 @@ function createOsState() {
     lastAction: "Verified boot completed (4/4 stages)",
     wipeEvents: 0,
   };
+}
+
+const PROFILE_APP_CATALOG = [
+  { id: "messages", label: "Messages" },
+  { id: "contacts", label: "Contacts" },
+  { id: "camera", label: "Camera" },
+  { id: "photos", label: "Photos" },
+  { id: "mail", label: "Mail" },
+  { id: "calendar", label: "Calendar" },
+  { id: "vault", label: "Password Vault" },
+  { id: "files", label: "Files" },
+  { id: "browser", label: "Onion Browser" },
+  { id: "maps", label: "Maps" },
+  { id: "notes", label: "Notes" },
+  { id: "tasks", label: "Tasks" },
+  { id: "calculator", label: "Calculator" },
+];
+
+function createProfileCryptoVault(profileId, epoch = 1) {
+  const masterKey = crypto.randomBytes(32);
+  const salt = crypto.randomBytes(16);
+  const derivedKey = Buffer.from(
+    crypto.hkdfSync("sha256", masterKey, salt, Buffer.from(`callidus-profile-vault:${profileId}`), 32)
+  );
+  const keyId = sha256Hex(derivedKey).slice(0, 16);
+  return {
+    profileId,
+    algorithm: "AES-256-GCM + HKDF-SHA256",
+    epoch,
+    keyId,
+    _masterKey: masterKey,
+    _derivedKey: derivedKey,
+    _salt: salt,
+    items: [],
+  };
+}
+
+function publicProfileVault(vault) {
+  return {
+    profileId: vault.profileId,
+    algorithm: vault.algorithm,
+    epoch: vault.epoch,
+    keyId: vault.keyId,
+    itemCount: vault.items.length,
+    items: vault.items.map((it) => ({
+      id: it.id,
+      label: it.label,
+      bytes: it.bytes,
+      ivPreview: it.ivHex.slice(0, 8),
+      tagPreview: it.tagHex.slice(0, 8),
+      createdAt: it.createdAt,
+    })),
+  };
+}
+
+function shredProfileVault(profileId) {
+  const old = os.profiles.vaults[profileId];
+  const nextEpoch = old ? old.epoch + 1 : 1;
+  if (old) {
+    if (Buffer.isBuffer(old._masterKey)) old._masterKey.fill(0);
+    if (Buffer.isBuffer(old._derivedKey)) old._derivedKey.fill(0);
+    if (Buffer.isBuffer(old._salt)) old._salt.fill(0);
+    old.items.length = 0;
+  }
+  os.profiles.vaults[profileId] = createProfileCryptoVault(profileId, nextEpoch);
+  return os.profiles.vaults[profileId];
+}
+
+function createDefaultProfiles() {
+  return {
+    activeId: "personal",
+    vaults: {
+      personal: createProfileCryptoVault("personal", 1),
+      work: createProfileCryptoVault("work", 1),
+      burner: createProfileCryptoVault("burner", 1),
+    },
+    items: [
+      {
+        id: "personal",
+        name: "Personal",
+        type: "personal",
+        accent: "#38bdf8",
+        description: "Primary private space with saved apps, contacts, and balanced defaults.",
+        ephemeral: false,
+        clipboardIsolated: true,
+        restrictSensors: false,
+        networkMode: "balanced",
+        storageQuotaMb: 61440,
+        storageUsedMb: 14820,
+        wipeCount: 0,
+        appVault: ["messages", "contacts", "camera", "photos", "mail", "calendar", "vault", "browser", "maps", "notes"],
+        lastSwitchedAt: new Date().toISOString(),
+        lastWipedAt: null,
+      },
+      {
+        id: "work",
+        name: "Work",
+        type: "work",
+        accent: "#f59e0b",
+        description: "Isolated work container blocking cross-profile clipboard and tightening sensors.",
+        ephemeral: false,
+        clipboardIsolated: true,
+        restrictSensors: true,
+        networkMode: "strict",
+        storageQuotaMb: 32768,
+        storageUsedMb: 6140,
+        wipeCount: 0,
+        appVault: ["mail", "calendar", "contacts", "vault", "files", "browser", "tasks"],
+        lastSwitchedAt: null,
+        lastWipedAt: null,
+      },
+      {
+        id: "burner",
+        name: "Burner",
+        type: "burner",
+        accent: "#ef4444",
+        description: "Ephemeral travel session cutting camera, mic, and location; crypto-shreds key on exit.",
+        ephemeral: true,
+        clipboardIsolated: true,
+        restrictSensors: true,
+        networkMode: "paranoid",
+        storageQuotaMb: 4096,
+        storageUsedMb: 0,
+        wipeCount: 0,
+        appVault: ["browser", "notes", "calculator"],
+        lastSwitchedAt: null,
+        lastWipedAt: null,
+      },
+    ],
+    burnerNotes: [],
+  };
+}
+
+function logAuditEvent(appName, category, action, detail) {
+  const now = new Date();
+  if (!Array.isArray(os.auditTimeline)) os.auditTimeline = createInitialAuditTimeline();
+  os.auditTimeline.unshift({
+    id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    hour: now.getUTCHours(),
+    hoursAgo: 0,
+    app: String(appName || "System Control").slice(0, 48),
+    category: String(category || "net").slice(0, 24),
+    action: action === "allowed" ? "allowed" : "blocked",
+    detail: String(detail || "").slice(0, 120),
+    ts: now.toISOString().slice(11, 16) + " UTC",
+  });
+  os.auditTimeline = os.auditTimeline.slice(0, 60);
 }
 
 function createInitialAuditTimeline() {
@@ -1134,6 +1295,344 @@ function createDefaultKernelConfig() {
 
 const os = createOsState();
 
+// -------------------------------------------------------------
+// Local JSON Persistence & Encrypted Automated Backup Snapshots
+// -------------------------------------------------------------
+const DATA_DIR = path.join(__dirname, "data");
+const STATE_FILE = path.join(DATA_DIR, "callidus-state.json");
+const BACKUPS_DIR = path.join(DATA_DIR, "backups");
+const BACKUP_KEY_FILE = path.join(DATA_DIR, ".backup-key");
+const SNAPSHOT_ID_RE = /^snap-[a-zA-Z0-9-]+$/;
+
+function ensureDataDirs() {
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: 0o700 });
+}
+
+function atomicWriteFile(filePath, content, mode = 0o600) {
+  ensureDataDirs();
+  const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode });
+  fs.renameSync(tmpPath, filePath);
+}
+
+function getLocalBackupKey() {
+  ensureDataDirs();
+  try {
+    if (fs.existsSync(BACKUP_KEY_FILE)) {
+      const buf = fs.readFileSync(BACKUP_KEY_FILE);
+      if (buf.length === 32) return buf;
+    }
+  } catch {
+    // Regenerate if unreadable
+  }
+  const key = crypto.randomBytes(32);
+  fs.writeFileSync(BACKUP_KEY_FILE, key, { mode: 0o600 });
+  return key;
+}
+
+function ensureBackupConfig() {
+  if (!os.backupConfig) {
+    os.backupConfig = {
+      autoEnabled: true,
+      intervalMinutes: 60,
+      retention: 8,
+      lastBackupAt: null,
+      lastBackupAtMs: 0,
+    };
+  }
+  return os.backupConfig;
+}
+
+let lastPersistedAt = null;
+
+function collectPersistableState() {
+  const { config: alertConfig } = ensureSensorAlertState();
+  const bCfg = ensureBackupConfig();
+  return {
+    schema: "callidus-state-v1",
+    updatedAt: new Date().toISOString(),
+    settings: {
+      amnesicMode: Boolean(os.amnesicMode),
+      persistVaultOptIn: Boolean(os.persistVaultOptIn),
+      autoStripMetadata: Boolean(os.scopes?.autoStripMetadata),
+      deadManMinutes: os.deadManMinutes,
+    },
+    sensorAlerts: {
+      enabled: Boolean(alertConfig.enabled),
+      magThresholdUt: alertConfig.magThresholdUt,
+      luxThresholdLx: alertConfig.luxThresholdLx,
+      cooldownSec: alertConfig.cooldownSec,
+    },
+    radios: { ...os.radios },
+    antiFingerprint: { ...os.antiFingerprint },
+    kernel: {
+      governor: os.kernelConfig.governor,
+      thermalPolicy: os.kernelConfig.thermalPolicy,
+    },
+    backupConfig: {
+      autoEnabled: Boolean(bCfg.autoEnabled),
+      intervalMinutes: bCfg.intervalMinutes,
+      retention: bCfg.retention,
+      lastBackupAt: bCfg.lastBackupAt,
+      lastBackupAtMs: bCfg.lastBackupAtMs || 0,
+    },
+  };
+}
+
+function applyPersistableState(parsed) {
+  if (!parsed || typeof parsed !== "object") return false;
+  if (parsed.settings && typeof parsed.settings === "object") {
+    if (typeof parsed.settings.amnesicMode === "boolean") os.amnesicMode = parsed.settings.amnesicMode;
+    if (typeof parsed.settings.persistVaultOptIn === "boolean") {
+      os.persistVaultOptIn = parsed.settings.persistVaultOptIn;
+      if (!os.persistVaultOptIn) os.vault.persistentCopy = null;
+    }
+    if (typeof parsed.settings.autoStripMetadata === "boolean" && os.scopes) {
+      os.scopes.autoStripMetadata = parsed.settings.autoStripMetadata;
+    }
+    if (Number.isInteger(parsed.settings.deadManMinutes) && [0, 5, 15, 60].includes(parsed.settings.deadManMinutes)) {
+      os.deadManMinutes = parsed.settings.deadManMinutes;
+    }
+  }
+  if (parsed.sensorAlerts && typeof parsed.sensorAlerts === "object") {
+    const { config } = ensureSensorAlertState();
+    if (typeof parsed.sensorAlerts.enabled === "boolean") config.enabled = parsed.sensorAlerts.enabled;
+    if (Number.isFinite(Number(parsed.sensorAlerts.magThresholdUt))) {
+      config.magThresholdUt = Math.max(50, Math.min(250, Math.round(Number(parsed.sensorAlerts.magThresholdUt))));
+    }
+    if (Number.isFinite(Number(parsed.sensorAlerts.luxThresholdLx))) {
+      config.luxThresholdLx = Math.max(100, Math.min(10000, Math.round(Number(parsed.sensorAlerts.luxThresholdLx))));
+    }
+    if (Number.isFinite(Number(parsed.sensorAlerts.cooldownSec))) {
+      config.cooldownSec = Math.max(5, Math.min(120, Math.round(Number(parsed.sensorAlerts.cooldownSec))));
+    }
+  }
+  if (parsed.radios && typeof parsed.radios === "object") {
+    for (const k of ALLOWED_RADIOS) {
+      if (typeof parsed.radios[k] === "boolean") os.radios[k] = parsed.radios[k];
+    }
+  }
+  if (parsed.antiFingerprint && typeof parsed.antiFingerprint === "object") {
+    for (const k of ALLOWED_FINGERPRINT) {
+      if (typeof parsed.antiFingerprint[k] === "boolean") os.antiFingerprint[k] = parsed.antiFingerprint[k];
+    }
+  }
+  if (parsed.kernel && typeof parsed.kernel === "object") {
+    if (typeof parsed.kernel.governor === "string" && Object.hasOwn(KERNEL_GOVERNORS, parsed.kernel.governor)) {
+      os.kernelConfig.governor = parsed.kernel.governor;
+    }
+    if (["dynamic", "aggressive", "disabled"].includes(parsed.kernel.thermalPolicy)) {
+      os.kernelConfig.thermalPolicy = parsed.kernel.thermalPolicy;
+    }
+  }
+  if (parsed.backupConfig && typeof parsed.backupConfig === "object") {
+    const bCfg = ensureBackupConfig();
+    if (typeof parsed.backupConfig.autoEnabled === "boolean") bCfg.autoEnabled = parsed.backupConfig.autoEnabled;
+    if (Number.isFinite(Number(parsed.backupConfig.intervalMinutes))) {
+      bCfg.intervalMinutes = Math.max(1, Math.min(1440, Math.round(Number(parsed.backupConfig.intervalMinutes))));
+    }
+    if (Number.isFinite(Number(parsed.backupConfig.retention))) {
+      bCfg.retention = Math.max(2, Math.min(25, Math.round(Number(parsed.backupConfig.retention))));
+    }
+    if (typeof parsed.backupConfig.lastBackupAt === "string" || parsed.backupConfig.lastBackupAt === null) {
+      bCfg.lastBackupAt = parsed.backupConfig.lastBackupAt;
+    }
+    if (Number.isFinite(Number(parsed.backupConfig.lastBackupAtMs))) {
+      bCfg.lastBackupAtMs = Number(parsed.backupConfig.lastBackupAtMs);
+    }
+  }
+  return true;
+}
+
+function savePersistedState() {
+  try {
+    const state = collectPersistableState();
+    atomicWriteFile(STATE_FILE, JSON.stringify(state, null, 2) + "\n", 0o600);
+    lastPersistedAt = state.updatedAt;
+  } catch (err) {
+    console.warn("Failed to persist settings JSON:", err.message);
+  }
+}
+
+function loadPersistedState() {
+  ensureBackupConfig();
+  try {
+    if (!fs.existsSync(STATE_FILE)) return false;
+    const raw = fs.readFileSync(STATE_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    applyPersistableState(parsed);
+    lastPersistedAt = parsed.updatedAt || null;
+    return true;
+  } catch (err) {
+    console.warn("Failed to load persisted settings JSON:", err.message);
+    return false;
+  }
+}
+
+function listEncryptedSnapshots() {
+  ensureDataDirs();
+  const files = fs.readdirSync(BACKUPS_DIR).filter((f) => f.endsWith(".enc.json"));
+  const items = [];
+  for (const fname of files) {
+    try {
+      const raw = fs.readFileSync(path.join(BACKUPS_DIR, fname), "utf8");
+      const bundle = JSON.parse(raw);
+      if (bundle?.format !== "callidus-snapshot-v1" || !SNAPSHOT_ID_RE.test(String(bundle.id || ""))) continue;
+      items.push({
+        id: bundle.id,
+        label: bundle.label || "Snapshot",
+        reason: bundle.reason || "manual",
+        createdAt: bundle.createdAt,
+        cipher: bundle.cipher,
+        kdf: bundle.kdf,
+        sha256: bundle.sha256,
+        bytes: Buffer.byteLength(raw, "utf8"),
+        passphraseProtected: bundle.kdf === "PBKDF2-SHA256-100000",
+      });
+    } catch {
+      // Skip malformed files
+    }
+  }
+  items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return items;
+}
+
+function pruneSnapshots(retention) {
+  const all = listEncryptedSnapshots();
+  if (all.length <= retention) return;
+  for (const old of all.slice(retention)) {
+    try {
+      fs.unlinkSync(path.join(BACKUPS_DIR, `${old.id}.enc.json`));
+    } catch {
+      // Ignore missing files
+    }
+  }
+}
+
+function createEncryptedSnapshot({ label = "Manual Snapshot", reason = "manual", passphrase = "" } = {}) {
+  ensureDataDirs();
+  const bCfg = ensureBackupConfig();
+  const id = `snap-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+  const createdAt = new Date().toISOString();
+  const safeLabel = String(label || "Snapshot").replace(/[^\w\s.:/-]/g, "").trim().slice(0, 48) || "Snapshot";
+
+  const payload = {
+    ...collectPersistableState(),
+    snapshotMeta: {
+      id,
+      label: safeLabel,
+      reason,
+      createdAt,
+      profilesSummary: (os.profiles?.items || []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        restrictSensors: Boolean(p.restrictSensors),
+        allowNetwork: Boolean(p.allowNetwork),
+        appCount: Array.isArray(p.appVault) ? p.appVault.length : 0,
+      })),
+      auditEventCount: Array.isArray(os.auditTimeline) ? os.auditTimeline.length : 0,
+    },
+  };
+
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const usePassphrase = typeof passphrase === "string" && passphrase.length >= 6;
+  const key = usePassphrase
+    ? crypto.pbkdf2Sync(passphrase, salt, 100000, 32, "sha256")
+    : Buffer.from(crypto.hkdfSync("sha256", getLocalBackupKey(), salt, Buffer.from("callidus-auto-backup"), 32));
+
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const aad = Buffer.from(`callidus-snapshot-v1:${id}:${createdAt}`);
+  cipher.setAAD(aad);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  key.fill(0);
+
+  const ctB64 = encrypted.toString("base64");
+  const digest = sha256Hex(`${ctB64}.${authTag.toString("base64")}`);
+  const bundle = {
+    format: "callidus-snapshot-v1",
+    id,
+    label: safeLabel,
+    reason,
+    createdAt,
+    cipher: "AES-256-GCM",
+    kdf: usePassphrase ? "PBKDF2-SHA256-100000" : "HKDF-SHA256",
+    salt: salt.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: authTag.toString("base64"),
+    aad: aad.toString("base64"),
+    sha256: digest,
+    ciphertext: ctB64,
+  };
+
+  const serialized = JSON.stringify(bundle, null, 2) + "\n";
+  atomicWriteFile(path.join(BACKUPS_DIR, `${id}.enc.json`), serialized, 0o600);
+
+  bCfg.lastBackupAt = createdAt;
+  bCfg.lastBackupAtMs = Date.now();
+  pruneSnapshots(bCfg.retention);
+  savePersistedState();
+
+  return {
+    id,
+    label: safeLabel,
+    reason,
+    createdAt,
+    cipher: bundle.cipher,
+    kdf: bundle.kdf,
+    sha256: digest,
+    bytes: Buffer.byteLength(serialized, "utf8"),
+    passphraseProtected: usePassphrase,
+  };
+}
+
+function decryptSnapshotBundle(bundle, passphrase = "") {
+  const expectedDigest = sha256Hex(`${bundle.ciphertext}.${bundle.tag}`);
+  if (expectedDigest !== bundle.sha256) {
+    throw new Error("Snapshot integrity check failed (SHA-256 mismatch)");
+  }
+  const salt = Buffer.from(bundle.salt, "base64");
+  const iv = Buffer.from(bundle.iv, "base64");
+  const tag = Buffer.from(bundle.tag, "base64");
+  const aad = Buffer.from(bundle.aad, "base64");
+  const ct = Buffer.from(bundle.ciphertext, "base64");
+
+  const usePassphrase = bundle.kdf === "PBKDF2-SHA256-100000";
+  if (usePassphrase && (!passphrase || passphrase.length < 6)) {
+    throw new Error("Passphrase required to unlock this snapshot");
+  }
+  const key = usePassphrase
+    ? crypto.pbkdf2Sync(passphrase, salt, 100000, 32, "sha256")
+    : Buffer.from(crypto.hkdfSync("sha256", getLocalBackupKey(), salt, Buffer.from("callidus-auto-backup"), 32));
+
+  try {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+    return JSON.parse(plain);
+  } finally {
+    key.fill(0);
+  }
+}
+
+loadPersistedState();
+
+const autoBackupTimer = setInterval(() => {
+  try {
+    const bCfg = ensureBackupConfig();
+    if (!bCfg.autoEnabled || os.persona === "decoy") return;
+    const dueMs = Math.max(1, bCfg.intervalMinutes) * 60 * 1000;
+    if (!bCfg.lastBackupAtMs || Date.now() - bCfg.lastBackupAtMs >= dueMs) {
+      createEncryptedSnapshot({ label: "Scheduled Auto Snapshot", reason: "auto" });
+    }
+  } catch {
+    // Ignore transient auto-backup error
+  }
+}, 30000);
+if (typeof autoBackupTimer.unref === "function") autoBackupTimer.unref();
+
 function buildComparisonMatrix() {
   const anySensorOn = Object.values(os.sensors).some(Boolean);
   const browserPolicy = os.router.listPolicies().find((p) => p.appId === "anon-browser");
@@ -1237,6 +1736,12 @@ function buildStatusSnapshot() {
     antiFingerprint: { ...os.antiFingerprint },
     radios: { ...os.radios },
     scopes: { ...os.scopes },
+    activeProfile: os.profiles.items.find((p) => p.id === os.profiles.activeId) || os.profiles.items[0],
+    profiles: {
+      activeId: os.profiles.activeId,
+      items: os.profiles.items.map((p) => ({ ...p })),
+      burnerNotesCount: os.profiles.burnerNotes.length,
+    },
     vaultNote: os.persona === "decoy" ? "Grocery list: oat milk, sourdough, coffee beans." : os.vault.open(),
     vaultMeta: os.vault.getPreview(),
     memActive: os.mem.active.size,
@@ -1597,22 +2102,317 @@ app.post("/api/sensors/:name/toggle", (req, res) => {
     return res.status(400).json({ error: "Unknown sensor" });
   }
   os.sensors[name] = !os.sensors[name];
-  const now = new Date();
-  const hr = now.getUTCHours();
-  if (!Array.isArray(os.auditTimeline)) os.auditTimeline = createInitialAuditTimeline();
-  os.auditTimeline.unshift({
-    id: `aud-${Date.now()}`,
-    hour: hr,
-    hoursAgo: 0,
-    app: "System Control",
-    category: name,
-    action: os.sensors[name] ? "allowed" : "blocked",
-    detail: `Hardware ${name} kill-switch ${os.sensors[name] ? "opened" : "cut off"}`,
-    ts: now.toISOString().slice(11, 16) + " UTC",
-  });
-  os.auditTimeline = os.auditTimeline.slice(0, 60);
+  logAuditEvent(
+    "System Control",
+    name,
+    os.sensors[name] ? "allowed" : "blocked",
+    `Hardware ${name} kill-switch ${os.sensors[name] ? "opened" : "cut off"}`
+  );
   os.lastAction = `${name.toUpperCase()} kill-switch set to ${os.sensors[name] ? "ALLOWED" : "BLOCKED"}`;
   res.json(buildStatusSnapshot());
+});
+
+const ALLOWED_PROFILE_IDS = new Set(["personal", "work", "burner"]);
+const ALLOWED_PROFILE_NET_MODES = new Set(["balanced", "strict", "paranoid"]);
+
+function serializeProfiles() {
+  return {
+    activeId: os.profiles.activeId,
+    appCatalog: PROFILE_APP_CATALOG,
+    items: os.profiles.items.map((p) => {
+      const vault = os.profiles.vaults[p.id];
+      return {
+        ...p,
+        appVault: Array.isArray(p.appVault) ? [...p.appVault] : [],
+        vault: vault ? publicProfileVault(vault) : null,
+      };
+    }),
+    burnerNotes: os.profiles.burnerNotes.map((n) => ({ ...n })),
+    burnerNotesCount: os.profiles.burnerNotes.length,
+  };
+}
+
+app.get("/api/profiles", (_req, res) => {
+  res.json(serializeProfiles());
+});
+
+app.post("/api/profiles/switch", (req, res) => {
+  const profileId = String(req.body?.profileId || "").trim().toLowerCase();
+  if (!ALLOWED_PROFILE_IDS.has(profileId)) {
+    return res.status(400).json({ error: "Invalid profileId. Allowed: personal, work, burner" });
+  }
+  const target = os.profiles.items.find((p) => p.id === profileId);
+  if (!target) {
+    return res.status(404).json({ error: "Profile not found" });
+  }
+  const prevId = os.profiles.activeId;
+  os.profiles.activeId = target.id;
+  target.lastSwitchedAt = new Date().toISOString();
+
+  // Apply isolation policy on switch
+  if (target.restrictSensors) {
+    os.sensors.camera = false;
+    os.sensors.mic = false;
+    os.sensors.location = false;
+  }
+  if (target.clipboardIsolated) {
+    os.antiFingerprint.blockClipboardSnooping = true;
+  }
+  if (prevId === "burner" && target.id !== "burner") {
+    os.profiles.burnerNotes = [];
+    shredProfileVault("burner");
+    const burner = os.profiles.items.find((p) => p.id === "burner");
+    if (burner) {
+      burner.storageUsedMb = 0;
+      burner.appVault = ["browser", "notes", "calculator"];
+      burner.wipeCount += 1;
+      burner.lastWipedAt = new Date().toISOString();
+    }
+  }
+
+  logAuditEvent(
+    "Profile Manager",
+    target.restrictSensors ? "camera" : "net",
+    target.restrictSensors ? "blocked" : "allowed",
+    `Switched active profile to ${target.name} (${target.networkMode})`
+  );
+  os.lastAction = `Active profile switched to ${target.name}${target.restrictSensors ? " (sensors restricted)" : ""}`;
+  res.json({
+    profile: { ...target },
+    profiles: serializeProfiles(),
+    status: buildStatusSnapshot(),
+  });
+});
+
+app.post("/api/profiles/update", (req, res) => {
+  const profileId = String(req.body?.profileId || "").trim().toLowerCase();
+  if (!ALLOWED_PROFILE_IDS.has(profileId)) {
+    return res.status(400).json({ error: "Invalid profileId. Allowed: personal, work, burner" });
+  }
+  const target = os.profiles.items.find((p) => p.id === profileId);
+  if (!target) {
+    return res.status(404).json({ error: "Profile not found" });
+  }
+  if (typeof req.body?.name === "string") {
+    const cleaned = req.body.name.trim().slice(0, 24);
+    if (cleaned) target.name = cleaned;
+  }
+  if (typeof req.body?.clipboardIsolated === "boolean") {
+    target.clipboardIsolated = req.body.clipboardIsolated;
+  }
+  if (typeof req.body?.restrictSensors === "boolean") {
+    target.restrictSensors = req.body.restrictSensors;
+    if (os.profiles.activeId === target.id && target.restrictSensors) {
+      os.sensors.camera = false;
+      os.sensors.mic = false;
+      os.sensors.location = false;
+    }
+  }
+  if (typeof req.body?.networkMode === "string" && ALLOWED_PROFILE_NET_MODES.has(req.body.networkMode)) {
+    target.networkMode = req.body.networkMode;
+  }
+  logAuditEvent("Profile Manager", "net", "blocked", `Updated ${target.name} isolation policy`);
+  os.lastAction = `Updated profile '${target.name}' policy`;
+  res.json({
+    profile: { ...target },
+    profiles: serializeProfiles(),
+    status: buildStatusSnapshot(),
+  });
+});
+
+app.post("/api/profiles/burner/note", (req, res) => {
+  const text = String(req.body?.text || "").trim().slice(0, 200);
+  if (!text) {
+    return res.status(400).json({ error: "Note text is required" });
+  }
+  const note = {
+    id: `bn-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    text,
+    createdAt: new Date().toISOString(),
+  };
+  os.profiles.burnerNotes.unshift(note);
+  os.profiles.burnerNotes = os.profiles.burnerNotes.slice(0, 25);
+  const burner = os.profiles.items.find((p) => p.id === "burner");
+  if (burner) {
+    burner.storageUsedMb = Math.min(burner.storageQuotaMb, os.profiles.burnerNotes.length * 4);
+  }
+  os.lastAction = "Saved volatile Burner session note";
+  res.json({ note, profiles: serializeProfiles(), status: buildStatusSnapshot() });
+});
+
+app.post("/api/profiles/burner/wipe", (_req, res) => {
+  const cleared = os.profiles.burnerNotes.length;
+  const clearedVaultItems = os.profiles.vaults.burner ? os.profiles.vaults.burner.items.length : 0;
+  os.profiles.burnerNotes = [];
+  const rotatedVault = shredProfileVault("burner");
+  const burner = os.profiles.items.find((p) => p.id === "burner");
+  if (burner) {
+    burner.storageUsedMb = 0;
+    burner.appVault = ["browser", "notes", "calculator"];
+    burner.wipeCount += 1;
+    burner.lastWipedAt = new Date().toISOString();
+  }
+  logAuditEvent(
+    "Profile Manager",
+    "net",
+    "blocked",
+    `Crypto-shredded Burner vault (${clearedVaultItems} encrypted items, ${cleared} notes; key rotated to epoch ${rotatedVault.epoch})`
+  );
+  os.lastAction = `Burner crypto-shredded & key rotated (epoch ${rotatedVault.epoch})`;
+  res.json({
+    wiped: true,
+    clearedCount: cleared,
+    clearedVaultItems,
+    newKeyId: rotatedVault.keyId,
+    newKeyEpoch: rotatedVault.epoch,
+    wipeCount: burner ? burner.wipeCount : 1,
+    profiles: serializeProfiles(),
+    status: buildStatusSnapshot(),
+  });
+});
+
+app.get("/api/profiles/:id/vault", (req, res) => {
+  const profileId = String(req.params.id || "").trim().toLowerCase();
+  if (!ALLOWED_PROFILE_IDS.has(profileId)) {
+    return res.status(400).json({ error: "Invalid profile id" });
+  }
+  const profile = os.profiles.items.find((p) => p.id === profileId);
+  const vault = os.profiles.vaults[profileId];
+  res.json({
+    vault: publicProfileVault(vault),
+    appVault: profile ? [...profile.appVault] : [],
+    appCatalog: PROFILE_APP_CATALOG,
+  });
+});
+
+app.post("/api/profiles/:id/vault", (req, res) => {
+  const profileId = String(req.params.id || "").trim().toLowerCase();
+  if (!ALLOWED_PROFILE_IDS.has(profileId)) {
+    return res.status(400).json({ error: "Invalid profile id" });
+  }
+  const label = String(req.body?.label || "").trim().slice(0, 48);
+  const secret = String(req.body?.secret || "").slice(0, 512);
+  if (!label || !secret) {
+    return res.status(400).json({ error: "Both label and secret are required" });
+  }
+  const vault = os.profiles.vaults[profileId];
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", vault._derivedKey, iv);
+  cipher.setAAD(Buffer.from(`${profileId}:${vault.epoch}:${label}`, "utf8"));
+  const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const record = {
+    id: `pv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    label,
+    ivHex: iv.toString("hex"),
+    tagHex: tag.toString("hex"),
+    ciphertextB64: encrypted.toString("base64"),
+    bytes: Buffer.byteLength(secret, "utf8"),
+    epoch: vault.epoch,
+    createdAt: new Date().toISOString().slice(11, 19) + " UTC",
+  };
+  vault.items.unshift(record);
+  vault.items = vault.items.slice(0, 20);
+  logAuditEvent("Profile Vault", "net", "blocked", `Encrypted '${label}' inside ${profileId} vault (key ${vault.keyId.slice(0, 8)})`);
+  os.lastAction = `Encrypted '${label}' into isolated ${profileId} vault`;
+  res.json({
+    item: {
+      id: record.id,
+      label: record.label,
+      bytes: record.bytes,
+      ivPreview: record.ivHex.slice(0, 8),
+      tagPreview: record.tagHex.slice(0, 8),
+      createdAt: record.createdAt,
+    },
+    vault: publicProfileVault(vault),
+    profiles: serializeProfiles(),
+    status: buildStatusSnapshot(),
+  });
+});
+
+app.post("/api/profiles/:id/vault/:itemId/decrypt", (req, res) => {
+  const profileId = String(req.params.id || "").trim().toLowerCase();
+  const testAsId = req.body?.testAsProfileId
+    ? String(req.body.testAsProfileId).trim().toLowerCase()
+    : profileId;
+  if (!ALLOWED_PROFILE_IDS.has(profileId) || !ALLOWED_PROFILE_IDS.has(testAsId)) {
+    return res.status(400).json({ error: "Invalid profile id" });
+  }
+  const sourceVault = os.profiles.vaults[profileId];
+  const record = sourceVault.items.find((it) => it.id === req.params.itemId);
+  if (!record) {
+    return res.status(404).json({ error: "Vault item not found" });
+  }
+  const readerVault = os.profiles.vaults[testAsId];
+  try {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", readerVault._derivedKey, Buffer.from(record.ivHex, "hex"));
+    decipher.setAAD(Buffer.from(`${testAsId}:${readerVault.epoch}:${record.label}`, "utf8"));
+    decipher.setAuthTag(Buffer.from(record.tagHex, "hex"));
+    const plaintext = Buffer.concat([
+      decipher.update(Buffer.from(record.ciphertextB64, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+    res.json({
+      verified: true,
+      crossProfileBlocked: false,
+      label: record.label,
+      plaintext,
+      keyId: readerVault.keyId,
+    });
+  } catch {
+    logAuditEvent(
+      "Profile Vault",
+      "net",
+      "blocked",
+      `Blocked cross-profile decrypt attempt (${testAsId} -> ${profileId}/${record.label})`
+    );
+    res.status(403).json({
+      verified: false,
+      crossProfileBlocked: true,
+      error: `Cryptographic boundary enforced: '${testAsId}' key cannot decrypt '${profileId}' record.`,
+    });
+  }
+});
+
+app.delete("/api/profiles/:id/vault/:itemId", (req, res) => {
+  const profileId = String(req.params.id || "").trim().toLowerCase();
+  if (!ALLOWED_PROFILE_IDS.has(profileId)) {
+    return res.status(400).json({ error: "Invalid profile id" });
+  }
+  const vault = os.profiles.vaults[profileId];
+  const before = vault.items.length;
+  vault.items = vault.items.filter((it) => it.id !== req.params.itemId);
+  if (vault.items.length === before) {
+    return res.status(404).json({ error: "Vault item not found" });
+  }
+  os.lastAction = `Removed encrypted record from ${profileId} vault`;
+  res.json({ deleted: true, vault: publicProfileVault(vault), profiles: serializeProfiles() });
+});
+
+app.post("/api/profiles/:id/apps/toggle", (req, res) => {
+  const profileId = String(req.params.id || "").trim().toLowerCase();
+  const appId = String(req.body?.appId || "").trim().toLowerCase();
+  if (!ALLOWED_PROFILE_IDS.has(profileId)) {
+    return res.status(400).json({ error: "Invalid profile id" });
+  }
+  if (!PROFILE_APP_CATALOG.some((a) => a.id === appId)) {
+    return res.status(400).json({ error: "Unknown app id" });
+  }
+  const profile = os.profiles.items.find((p) => p.id === profileId);
+  const exists = profile.appVault.includes(appId);
+  if (exists) {
+    profile.appVault = profile.appVault.filter((id) => id !== appId);
+  } else {
+    profile.appVault.push(appId);
+  }
+  logAuditEvent(
+    "App Vault",
+    "net",
+    exists ? "blocked" : "allowed",
+    `${exists ? "Isolated/removed" : "Enabled"} '${appId}' in ${profile.name} app vault`
+  );
+  os.lastAction = `${profile.name} app vault: ${exists ? "removed" : "added"} ${appId}`;
+  res.json({ profile: { ...profile }, profiles: serializeProfiles(), status: buildStatusSnapshot() });
 });
 
 app.get("/api/permissions/audit-timeline", (req, res) => {
@@ -1647,18 +2447,192 @@ app.get("/api/permissions/audit-timeline", (req, res) => {
   });
 });
 
+function csvSafeCell(value) {
+  let s = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[",\r\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+app.get("/api/permissions/audit-timeline/export", (req, res) => {
+  const format = String(req.query?.format || "json").toLowerCase();
+  const filter = String(req.query?.filter || "all").toLowerCase();
+  const allowedFilters = new Set(["all", "camera", "mic", "location", "motion", "net"]);
+  const activeFilter = allowedFilters.has(filter) ? filter : "all";
+  const allEvents = Array.isArray(os.auditTimeline) ? os.auditTimeline : createInitialAuditTimeline();
+  const events = activeFilter === "all" ? allEvents : allEvents.filter((e) => e.category === activeFilter);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+
+  if (format === "csv") {
+    const header = ["ts", "hour_utc", "app", "category", "action", "detail"].join(",");
+    const rows = events.map((e) =>
+      [e.ts, e.hour, e.app, e.category, e.action, e.detail].map(csvSafeCell).join(",")
+    );
+    const csv = [header, ...rows].join("\r\n") + "\r\n";
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="callidus-audit-report-${dateStamp}.csv"`);
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(csv);
+  }
+
+  const { config: alertConfig } = ensureSensorAlertState();
+  const report = {
+    schema: "callidus-security-audit-v1",
+    exportedAt: new Date().toISOString(),
+    activeProfile: os.profiles?.activeId || "personal",
+    filter: activeFilter,
+    totals: {
+      total: events.length,
+      blocked: events.filter((e) => e.action === "blocked").length,
+      allowed: events.filter((e) => e.action === "allowed").length,
+    },
+    systemPosture: {
+      amnesicMode: Boolean(os.amnesicMode),
+      deadManMinutes: os.deadManMinutes,
+      sensors: { ...os.sensors },
+      radios: { ...os.radios },
+      antiFingerprint: { ...os.antiFingerprint },
+      sensorAlerts: { ...alertConfig },
+    },
+    events,
+  };
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="callidus-audit-report-${dateStamp}.json"`);
+  res.setHeader("Cache-Control", "no-store");
+  res.send(JSON.stringify(report, null, 2) + "\n");
+});
+
 // Real-Time Hardware Sensors Telemetry (Magnetometer, Gyroscope, Ambient Light)
 const SENSOR_MODES = new Set(["stationary", "handheld", "moving", "magnet_near"]);
 
-function sampleSensorTelemetry() {
-  const st = os.sensorTelemetry || {
-    mode: "handheld",
-    luxOverride: null,
-    headingBaseDeg: 38,
-    calibratedAt: "Boot",
-    sampleSeq: 0,
-    gyroBiasMs: 0.012,
+const DEFAULT_SENSOR_ALERT_CONFIG = Object.freeze({
+  enabled: true,
+  magThresholdUt: 78,
+  luxThresholdLx: 2500,
+  cooldownSec: 12,
+});
+
+function ensureSensorAlertState() {
+  if (!os.sensorTelemetry) {
+    os.sensorTelemetry = {
+      mode: "handheld",
+      luxOverride: null,
+      headingBaseDeg: 38,
+      calibratedAt: "Boot",
+      sampleSeq: 0,
+      gyroBiasMs: 0.012,
+    };
+  }
+  if (!os.sensorTelemetry.alertConfig) {
+    os.sensorTelemetry.alertConfig = { ...DEFAULT_SENSOR_ALERT_CONFIG };
+  }
+  if (!os.sensorTelemetry.alertState) {
+    os.sensorTelemetry.alertState = {
+      lastMagAlertAt: 0,
+      lastLuxAlertAt: 0,
+      activeMagAlert: false,
+      activeLuxAlert: false,
+      recentAlerts: [],
+    };
+  }
+  return {
+    config: os.sensorTelemetry.alertConfig,
+    state: os.sensorTelemetry.alertState,
   };
+}
+
+function pushSensorAlertNotification({ type, title, value, threshold, unit }) {
+  const { state } = ensureSensorAlertState();
+  const time = new Date().toISOString().slice(11, 19) + " UTC";
+  const id = `sa-${crypto.randomBytes(4).toString("hex")}`;
+  const entry = {
+    id,
+    type,
+    severity: "warn",
+    title,
+    value,
+    threshold,
+    unit,
+    time,
+  };
+  state.recentAlerts.unshift(entry);
+  if (state.recentAlerts.length > 12) state.recentAlerts.length = 12;
+
+  try {
+    const pd = phoneStore.data();
+    if (Array.isArray(pd?.notifications)) {
+      pd.notifications.unshift({
+        id,
+        app: "Hardware Sensors",
+        title,
+        time: "Now",
+      });
+      if (pd.notifications.length > 24) pd.notifications.length = 24;
+    }
+  } catch {
+    // Ignore notification store errors if uninitialized
+  }
+
+  logAuditEvent("Sensor Alert Guard", type === "magnetometer" ? "motion" : "location", "blocked", title);
+  os.lastAction = title;
+  return entry;
+}
+
+function evaluateSensorAlerts({ magnitude, lux }) {
+  const { config, state } = ensureSensorAlertState();
+  const triggered = [];
+  if (!config.enabled || os.persona === "decoy") {
+    state.activeMagAlert = false;
+    state.activeLuxAlert = false;
+    return triggered;
+  }
+  const now = Date.now();
+  const cooldownMs = Math.max(5, config.cooldownSec) * 1000;
+
+  // Magnetometer interference alert with hysteresis clear
+  if (magnitude > config.magThresholdUt) {
+    if (!state.activeMagAlert || now - state.lastMagAlertAt >= cooldownMs) {
+      state.activeMagAlert = true;
+      state.lastMagAlertAt = now;
+      triggered.push(
+        pushSensorAlertNotification({
+          type: "magnetometer",
+          title: `Magnetometer spike: ${magnitude.toFixed(1)} µT exceeded ${config.magThresholdUt} µT`,
+          value: magnitude,
+          threshold: config.magThresholdUt,
+          unit: "µT",
+        })
+      );
+    }
+  } else if (magnitude <= config.magThresholdUt * 0.95) {
+    state.activeMagAlert = false;
+  }
+
+  // Ambient lux spike alert with hysteresis clear
+  if (lux > config.luxThresholdLx) {
+    if (!state.activeLuxAlert || now - state.lastLuxAlertAt >= cooldownMs) {
+      state.activeLuxAlert = true;
+      state.lastLuxAlertAt = now;
+      triggered.push(
+        pushSensorAlertNotification({
+          type: "ambientLight",
+          title: `Ambient lux spike: ${lux} lux exceeded ${config.luxThresholdLx} lux`,
+          value: lux,
+          threshold: config.luxThresholdLx,
+          unit: "lux",
+        })
+      );
+    }
+  } else if (lux <= config.luxThresholdLx * 0.95) {
+    state.activeLuxAlert = false;
+  }
+
+  return triggered;
+}
+
+function sampleSensorTelemetry({ evaluateAlerts = true } = {}) {
+  const { config: alertConfig, state: alertState } = ensureSensorAlertState();
+  const st = os.sensorTelemetry;
   st.sampleSeq = (st.sampleSeq || 0) + 1;
   const t = Date.now() / 1000;
   const mode = SENSOR_MODES.has(st.mode) ? st.mode : "handheld";
@@ -1692,7 +2666,7 @@ function sampleSensorTelemetry() {
   const magY = Number((magBaseX * Math.sin(rad) + magBaseY * Math.cos(rad) * 0.35 + (mode === "magnet_near" ? 22 : 0) + addNoise(1.6)).toFixed(1));
   const magZ = Number((magBaseZ + Math.sin(t * 0.9) * (mode === "stationary" ? 0.3 : 2.1) + addNoise(1.4)).toFixed(1));
   const magnitude = Number(Math.sqrt(magX * magX + magY * magY + magZ * magZ).toFixed(1));
-  const interference = magnitude > 78;
+  const interference = magnitude > alertConfig.magThresholdUt;
 
   // Gyroscope (gated to zero when os.sensors.motion is cut off)
   let gx = 0;
@@ -1746,6 +2720,7 @@ function sampleSensorTelemetry() {
   const colorTempK = lux < 60 ? 2700 : lux < 400 ? 3800 : lux < 1500 ? 5000 : 6200;
   const zone = lux < 25 ? "Dark Room" : lux < 180 ? "Dim Indoor" : lux < 850 ? "Office / Indoor" : lux < 3200 ? "Overcast / Shade" : "Bright Daylight";
   const autoBrightnessPct = Math.max(12, Math.min(100, Math.round(14 + Math.log10(lux + 1) * 23)));
+  const triggered = evaluateAlerts ? evaluateSensorAlerts({ magnitude, lux }) : [];
 
   return {
     mode,
@@ -1763,6 +2738,7 @@ function sampleSensorTelemetry() {
       headingDeg: Math.round(headingDeg),
       unit: "µT",
       interference,
+      thresholdUt: alertConfig.magThresholdUt,
     },
     gyroscope: {
       x: Number(gx.toFixed(2)),
@@ -1780,17 +2756,267 @@ function sampleSensorTelemetry() {
       zone,
       autoBrightnessPct,
       unit: "lux",
+      thresholdLx: alertConfig.luxThresholdLx,
+      spike: lux > alertConfig.luxThresholdLx,
     },
     calibration: {
       magAccuracy: interference ? "Low (Interference)" : "High (±1.5°)",
       gyroBiasMs: st.gyroBiasMs,
+    },
+    alerts: {
+      config: { ...alertConfig },
+      activeMagAlert: Boolean(alertState.activeMagAlert),
+      activeLuxAlert: Boolean(alertState.activeLuxAlert),
+      recent: alertState.recentAlerts.slice(0, 12),
+      triggered,
     },
     timestamp: new Date().toISOString().slice(11, 19) + " UTC",
   };
 }
 
 app.get("/api/sensors/telemetry", (_req, res) => {
-  res.json(sampleSensorTelemetry());
+  res.json(sampleSensorTelemetry({ evaluateAlerts: true }));
+});
+
+app.get("/api/sensors/alerts", (_req, res) => {
+  const { config, state } = ensureSensorAlertState();
+  res.json({
+    config: { ...config },
+    activeMagAlert: Boolean(state.activeMagAlert),
+    activeLuxAlert: Boolean(state.activeLuxAlert),
+    recentAlerts: state.recentAlerts.slice(0, 12),
+  });
+});
+
+app.post("/api/sensors/alerts", (req, res) => {
+  const { config, state } = ensureSensorAlertState();
+  const body = req.body || {};
+
+  if (body.enabled !== undefined) {
+    config.enabled = Boolean(body.enabled);
+  }
+  if (body.magThresholdUt !== undefined) {
+    const val = Number(body.magThresholdUt);
+    if (!Number.isFinite(val)) return res.status(400).json({ error: "Invalid magThresholdUt" });
+    config.magThresholdUt = Math.max(50, Math.min(250, Math.round(val)));
+  }
+  if (body.luxThresholdLx !== undefined) {
+    const val = Number(body.luxThresholdLx);
+    if (!Number.isFinite(val)) return res.status(400).json({ error: "Invalid luxThresholdLx" });
+    config.luxThresholdLx = Math.max(100, Math.min(10000, Math.round(val)));
+  }
+  if (body.cooldownSec !== undefined) {
+    const val = Number(body.cooldownSec);
+    if (!Number.isFinite(val)) return res.status(400).json({ error: "Invalid cooldownSec" });
+    config.cooldownSec = Math.max(5, Math.min(120, Math.round(val)));
+  }
+
+  // Clear latches so updated tighter thresholds can alert promptly on next poll
+  state.activeMagAlert = false;
+  state.activeLuxAlert = false;
+  state.lastMagAlertAt = 0;
+  state.lastLuxAlertAt = 0;
+
+  logAuditEvent(
+    "Sensor Alert Guard",
+    "motion",
+    config.enabled ? "allowed" : "blocked",
+    `Thresholds updated: mag > ${config.magThresholdUt} µT, lux > ${config.luxThresholdLx} lx, cooldown ${config.cooldownSec}s`
+  );
+  os.lastAction = `Sensor alerts ${config.enabled ? "enabled" : "muted"} (Mag > ${config.magThresholdUt} µT · Lux > ${config.luxThresholdLx})`;
+  savePersistedState();
+  const telemetry = sampleSensorTelemetry({ evaluateAlerts: true });
+  res.json({
+    config: { ...config },
+    activeMagAlert: Boolean(state.activeMagAlert),
+    activeLuxAlert: Boolean(state.activeLuxAlert),
+    recentAlerts: state.recentAlerts.slice(0, 12),
+    telemetry,
+    status: buildStatusSnapshot(),
+  });
+});
+
+app.post("/api/sensors/alerts/clear", (_req, res) => {
+  const { state } = ensureSensorAlertState();
+  state.recentAlerts = [];
+  state.activeMagAlert = false;
+  state.activeLuxAlert = false;
+  try {
+    const pd = phoneStore.data();
+    if (Array.isArray(pd?.notifications)) {
+      pd.notifications = pd.notifications.filter((n) => n.app !== "Hardware Sensors");
+    }
+  } catch {
+    // Ignore notification store errors
+  }
+  os.lastAction = "Cleared hardware sensor alert history";
+  res.json({ cleared: true, recentAlerts: [], status: buildStatusSnapshot() });
+});
+
+function runSensorAccuracySuite() {
+  const started = Date.now();
+  const prevMode = os.sensorTelemetry.mode;
+  const prevLux = os.sensorTelemetry.luxOverride;
+  const prevMotion = os.sensors.motion;
+  const checks = [];
+  const push = (name, sensor, passed, detail) => {
+    checks.push({ name, sensor, passed: Boolean(passed), detail });
+  };
+
+  try {
+    // 1. Stationary baseline with motion allowed (drift & Earth magnetic field)
+    os.sensorTelemetry.mode = "stationary";
+    os.sensorTelemetry.luxOverride = null;
+    os.sensors.motion = true;
+    const stat = sampleSensorTelemetry({ evaluateAlerts: false });
+    const statNorm = Math.sqrt(
+      stat.magnetometer.x ** 2 + stat.magnetometer.y ** 2 + stat.magnetometer.z ** 2
+    );
+    const normErr = Math.abs(statNorm - stat.magnetometer.magnitude);
+    push(
+      "mag_vector_norm",
+      "magnetometer",
+      normErr <= 0.35,
+      `|B|=${stat.magnetometer.magnitude} µT vs √(x²+y²+z²)=${statNorm.toFixed(2)} µT`
+    );
+    push(
+      "mag_earth_field",
+      "magnetometer",
+      stat.magnetometer.magnitude >= 25 && stat.magnetometer.magnitude <= 68 && !stat.magnetometer.interference,
+      `Earth field=${stat.magnetometer.magnitude} µT (expected 25..68 µT)`
+    );
+    push(
+      "mag_heading_bounds",
+      "magnetometer",
+      stat.magnetometer.headingDeg >= 0 && stat.magnetometer.headingDeg < 360,
+      `headingDeg=${stat.magnetometer.headingDeg}° (0..359°)`
+    );
+
+    const maxStatGyro = Math.max(
+      Math.abs(stat.gyroscope.x),
+      Math.abs(stat.gyroscope.y),
+      Math.abs(stat.gyroscope.z)
+    );
+    push(
+      "gyro_idle_drift",
+      "gyroscope",
+      maxStatGyro <= 0.08,
+      `max |ω|=${maxStatGyro.toFixed(3)} rad/s (<=0.08)`
+    );
+    push(
+      "gyro_bias_tolerance",
+      "gyroscope",
+      stat.calibration.gyroBiasMs >= 0 && stat.calibration.gyroBiasMs <= 0.05,
+      `gyroBiasMs=${stat.calibration.gyroBiasMs} rad/s (<=0.05)`
+    );
+
+    // 2. Magnet near spike detection
+    os.sensorTelemetry.mode = "magnet_near";
+    const spike = sampleSensorTelemetry({ evaluateAlerts: false });
+    push(
+      "mag_interference_detect",
+      "magnetometer",
+      spike.magnetometer.magnitude > 78 && spike.magnetometer.interference === true,
+      `Spike=${spike.magnetometer.magnitude} µT, flagged=${spike.magnetometer.interference}`
+    );
+
+    // 3. Moving dynamic gyroscope response
+    os.sensorTelemetry.mode = "moving";
+    const moving = sampleSensorTelemetry({ evaluateAlerts: false });
+    const maxMovGyro = Math.max(
+      Math.abs(moving.gyroscope.x),
+      Math.abs(moving.gyroscope.y),
+      Math.abs(moving.gyroscope.z)
+    );
+    push(
+      "gyro_dynamic_bounds",
+      "gyroscope",
+      Number.isFinite(maxMovGyro) && maxMovGyro <= 4.0 && Math.abs(moving.gyroscope.pitchDeg) <= 90,
+      `max |ω|=${maxMovGyro.toFixed(2)} rad/s, pitch=${moving.gyroscope.pitchDeg}°`
+    );
+
+    // 4. Privacy gate check (motion kill-switch zeroes gyroscope)
+    os.sensors.motion = false;
+    const gated = sampleSensorTelemetry({ evaluateAlerts: false });
+    push(
+      "gyro_privacy_gate",
+      "gyroscope",
+      gated.gyroscope.gated === true && gated.gyroscope.x === 0 && gated.gyroscope.y === 0 && gated.gyroscope.z === 0,
+      `gated=${gated.gyroscope.gated}, ω=(${gated.gyroscope.x}, ${gated.gyroscope.y}, ${gated.gyroscope.z})`
+    );
+
+    // 5. Ambient light monotonic curve (dim 20 lx vs bright 2400 lx)
+    os.sensorTelemetry.mode = "handheld";
+    os.sensorTelemetry.luxOverride = 20;
+    const dim = sampleSensorTelemetry({ evaluateAlerts: false });
+    os.sensorTelemetry.luxOverride = 2400;
+    const bright = sampleSensorTelemetry({ evaluateAlerts: false });
+    push(
+      "als_range_bounds",
+      "ambientLight",
+      dim.ambientLight.lux >= 1 && bright.ambientLight.lux <= 10000,
+      `dim=${dim.ambientLight.lux} lx, bright=${bright.ambientLight.lux} lx`
+    );
+    push(
+      "als_monotonic_brightness",
+      "ambientLight",
+      bright.ambientLight.lux > dim.ambientLight.lux * 5 &&
+        bright.ambientLight.autoBrightnessPct > dim.ambientLight.autoBrightnessPct,
+      `autoBrightness: ${dim.ambientLight.autoBrightnessPct}% -> ${bright.ambientLight.autoBrightnessPct}%`
+    );
+    push(
+      "als_color_temp_shift",
+      "ambientLight",
+      bright.ambientLight.colorTempK > dim.ambientLight.colorTempK,
+      `colorTemp: ${dim.ambientLight.colorTempK}K -> ${bright.ambientLight.colorTempK}K`
+    );
+  } finally {
+    os.sensorTelemetry.mode = prevMode;
+    os.sensorTelemetry.luxOverride = prevLux;
+    os.sensors.motion = prevMotion;
+  }
+
+  const sensors = {};
+  let failedChecks = 0;
+  for (const c of checks) {
+    if (!sensors[c.sensor]) sensors[c.sensor] = { passed: 0, failed: 0 };
+    if (c.passed) sensors[c.sensor].passed += 1;
+    else {
+      sensors[c.sensor].failed += 1;
+      failedChecks += 1;
+    }
+  }
+
+  const report = {
+    schema: "callidus-sensor-suite-v1",
+    passed: failedChecks === 0,
+    totalChecks: checks.length,
+    failedChecks,
+    durationMs: Date.now() - started,
+    ranAt: new Date().toISOString().slice(11, 19) + " UTC",
+    sensors,
+    checks,
+  };
+  os.lastSensorSuiteReport = report;
+  logAuditEvent(
+    "Sensor Test Suite",
+    "motion",
+    report.passed ? "allowed" : "blocked",
+    `Pre-ROM sensor suite ${report.passed ? "PASSED" : "FAILED"} (${report.totalChecks - failedChecks}/${report.totalChecks} checks)`
+  );
+  os.lastAction = `Sensor accuracy suite ${report.passed ? "PASSED" : "FAILED"} (${report.totalChecks - failedChecks}/${report.totalChecks})`;
+  return report;
+}
+
+app.post("/api/sensors/verify", (_req, res) => {
+  res.json(runSensorAccuracySuite());
+});
+
+app.get("/api/sensors/verify/latest", (_req, res) => {
+  if (!os.lastSensorSuiteReport) {
+    return res.json({ ran: false, report: null });
+  }
+  res.json({ ran: true, report: os.lastSensorSuiteReport });
 });
 
 app.post("/api/sensors/mode", (req, res) => {
@@ -1841,6 +3067,7 @@ app.post("/api/radios/:name/toggle", (req, res) => {
   }
   os.radios[name] = !os.radios[name];
   os.lastAction = `RF guard ${name} ${os.radios[name] ? "enabled" : "disabled"}`;
+  savePersistedState();
   res.json(buildStatusSnapshot());
 });
 
@@ -1851,6 +3078,7 @@ app.post("/api/fingerprint/:name/toggle", (req, res) => {
   }
   os.antiFingerprint[name] = !os.antiFingerprint[name];
   os.lastAction = `Anti-fingerprint ${name} ${os.antiFingerprint[name] ? "enabled" : "disabled"}`;
+  savePersistedState();
   res.json(buildStatusSnapshot());
 });
 
@@ -1954,7 +3182,122 @@ app.post("/api/settings", (req, res) => {
     os.deadManMinutes = req.body.deadManMinutes;
   }
   os.lastAction = "System hardening settings updated";
+  savePersistedState();
   res.json(buildStatusSnapshot());
+});
+
+app.get("/api/backups", (_req, res) => {
+  const bCfg = ensureBackupConfig();
+  res.json({
+    config: {
+      autoEnabled: Boolean(bCfg.autoEnabled),
+      intervalMinutes: bCfg.intervalMinutes,
+      retention: bCfg.retention,
+      lastBackupAt: bCfg.lastBackupAt,
+    },
+    persistence: {
+      file: "data/callidus-state.json",
+      persistedUpdatedAt: lastPersistedAt,
+    },
+    snapshots: listEncryptedSnapshots(),
+  });
+});
+
+app.post("/api/backups/config", (req, res) => {
+  const bCfg = ensureBackupConfig();
+  const body = req.body || {};
+  if (typeof body.autoEnabled === "boolean") bCfg.autoEnabled = body.autoEnabled;
+  if (body.intervalMinutes !== undefined) {
+    const val = Number(body.intervalMinutes);
+    if (!Number.isFinite(val)) return res.status(400).json({ error: "Invalid intervalMinutes" });
+    bCfg.intervalMinutes = Math.max(1, Math.min(1440, Math.round(val)));
+  }
+  if (body.retention !== undefined) {
+    const val = Number(body.retention);
+    if (!Number.isFinite(val)) return res.status(400).json({ error: "Invalid retention" });
+    bCfg.retention = Math.max(2, Math.min(25, Math.round(val)));
+  }
+  pruneSnapshots(bCfg.retention);
+  savePersistedState();
+  os.lastAction = `Auto-backup ${bCfg.autoEnabled ? "enabled" : "paused"} (every ${bCfg.intervalMinutes}m, keep ${bCfg.retention})`;
+  res.json({
+    config: {
+      autoEnabled: Boolean(bCfg.autoEnabled),
+      intervalMinutes: bCfg.intervalMinutes,
+      retention: bCfg.retention,
+      lastBackupAt: bCfg.lastBackupAt,
+    },
+    snapshots: listEncryptedSnapshots(),
+    status: buildStatusSnapshot(),
+  });
+});
+
+app.post("/api/backups/create", (req, res) => {
+  try {
+    const label = typeof req.body?.label === "string" ? req.body.label : "Manual Snapshot";
+    const passphrase = typeof req.body?.passphrase === "string" ? req.body.passphrase : "";
+    if (passphrase && passphrase.length < 6) {
+      return res.status(400).json({ error: "Optional snapshot passphrase must be at least 6 characters" });
+    }
+    const snapshot = createEncryptedSnapshot({ label, reason: "manual", passphrase });
+    logAuditEvent("Backup Vault", "net", "blocked", `Created encrypted snapshot '${snapshot.label}' (${snapshot.kdf})`);
+    os.lastAction = `Created encrypted snapshot '${snapshot.label}'`;
+    res.json({
+      snapshot,
+      snapshots: listEncryptedSnapshots(),
+      config: ensureBackupConfig(),
+      status: buildStatusSnapshot(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || "Snapshot creation failed" });
+  }
+});
+
+app.post("/api/backups/:id/restore", (req, res) => {
+  const id = String(req.params.id || "");
+  if (!SNAPSHOT_ID_RE.test(id)) return res.status(400).json({ error: "Invalid snapshot ID" });
+  const targetPath = path.join(BACKUPS_DIR, `${id}.enc.json`);
+  if (!fs.existsSync(targetPath)) return res.status(404).json({ error: "Snapshot not found" });
+
+  try {
+    const bundle = JSON.parse(fs.readFileSync(targetPath, "utf8"));
+    const passphrase = typeof req.body?.passphrase === "string" ? req.body.passphrase : "";
+    const decoded = decryptSnapshotBundle(bundle, passphrase);
+    const safetySnapshot = createEncryptedSnapshot({ label: "Pre-Restore Safety", reason: "pre-restore" });
+    applyPersistableState(decoded);
+    savePersistedState();
+    logAuditEvent("Backup Vault", "net", "allowed", `Restored encrypted snapshot '${bundle.label}'`);
+    os.lastAction = `Restored snapshot '${bundle.label}' (safety copy saved)`;
+    res.json({
+      restored: { id: bundle.id, label: bundle.label, createdAt: bundle.createdAt },
+      safetySnapshot,
+      snapshots: listEncryptedSnapshots(),
+      status: buildStatusSnapshot(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "Snapshot restore failed" });
+  }
+});
+
+app.get("/api/backups/:id/download", (req, res) => {
+  const id = String(req.params.id || "");
+  if (!SNAPSHOT_ID_RE.test(id)) return res.status(400).json({ error: "Invalid snapshot ID" });
+  const targetPath = path.join(BACKUPS_DIR, `${id}.enc.json`);
+  if (!fs.existsSync(targetPath)) return res.status(404).json({ error: "Snapshot not found" });
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${id}.enc.json"`);
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(targetPath);
+});
+
+app.delete("/api/backups/:id", (req, res) => {
+  const id = String(req.params.id || "");
+  if (!SNAPSHOT_ID_RE.test(id)) return res.status(400).json({ error: "Invalid snapshot ID" });
+  const targetPath = path.join(BACKUPS_DIR, `${id}.enc.json`);
+  if (!fs.existsSync(targetPath)) return res.status(404).json({ error: "Snapshot not found" });
+  fs.unlinkSync(targetPath);
+  os.lastAction = `Deleted encrypted snapshot ${id}`;
+  res.json({ deleted: id, snapshots: listEncryptedSnapshots(), status: buildStatusSnapshot() });
 });
 
 app.post("/api/fs/upgrade", (req, res) => {
@@ -2003,6 +3346,7 @@ app.post("/api/kernel/governor", (req, res) => {
   }
   os.kernelConfig.governor = gov;
   os.lastAction = `CPU governor profile set to ${gov}`;
+  savePersistedState();
   res.json(buildStatusSnapshot());
 });
 
@@ -2013,6 +3357,7 @@ app.post("/api/kernel/thermal", (req, res) => {
   }
   os.kernelConfig.thermalPolicy = policy;
   os.lastAction = `Automated thermal policy set to ${policy}`;
+  savePersistedState();
   res.json(buildStatusSnapshot());
 });
 
@@ -2633,6 +3978,16 @@ const ALLOWED_BUILD_FILES = [
   { id: "aosp-shield-activity", label: "ShieldActivity.kt", relPath: "android/CallidusShieldService/src/org/callidusos/shield/ShieldActivity.kt" },
   { id: "aosp-privapp-bp", label: "Privapp Android.bp", relPath: "android/Android.bp" },
   { id: "aosp-privapp", label: "privapp XML", relPath: "android/privapp-permissions-callidus.xml" },
+  { id: "apk-guide", label: "APK Wrapper Guide", relPath: "APK_WRAPPER_GUIDE.md" },
+  { id: "daemon-mixnet-bp", label: "Mixnet Android.bp", relPath: "daemons/callidus_mixnet_daemon/Android.bp" },
+  { id: "daemon-mixnet-c", label: "mixnet_daemon.c", relPath: "daemons/callidus_mixnet_daemon/mixnet_daemon.c" },
+  { id: "daemon-san-bp", label: "Sanitizer Android.bp", relPath: "daemons/callidus_sanitizer_service/Android.bp" },
+  { id: "daemon-san-c", label: "sanitizer_service.c", relPath: "daemons/callidus_sanitizer_service/sanitizer_service.c" },
+  { id: "daemon-vault-bp", label: "Vault Android.bp", relPath: "daemons/callidus_vault_daemon/Android.bp" },
+  { id: "daemon-vault-c", label: "vault_daemon.c", relPath: "daemons/callidus_vault_daemon/vault_daemon.c" },
+  { id: "daemon-ipc-test", label: "Daemon IPC Test", relPath: "scripts/test_daemon_ipc.py" },
+  { id: "sensor-suite", label: "Sensor Test Suite", relPath: "scripts/02c_verify_sensors.py" },
+  { id: "sepolicy-lint", label: "SELinux Linter", relPath: "scripts/02d_lint_sepolicy.py" },
 ];
 
 app.get("/api/platform/artifacts", (_req, res) => {
@@ -2723,6 +4078,28 @@ app.get("/api/platform/download-build-kit", (_req, res) => {
     if (code !== 0 && !res.writableEnded) {
       res.end();
     }
+  });
+});
+
+app.post("/api/platform/sepolicy-lint", (_req, res) => {
+  const scriptPath = path.join(OS_BUILD_DIR, "scripts", "02d_lint_sepolicy.py");
+  execFile("python3", [scriptPath, "--self-test", "--json"], { timeout: 6000 }, (err, stdout, stderr) => {
+    if (stdout && stdout.trim()) {
+      try {
+        const report = JSON.parse(stdout);
+        logAuditEvent(
+          "SELinux Linter",
+          "net",
+          report.passed ? "allowed" : "blocked",
+          `SELinux audit ${report.passed ? "PASSED" : "FAILED"} (${report.totalChecks - report.failedChecks}/${report.totalChecks})`
+        );
+        os.lastAction = `SELinux policy lint ${report.passed ? "PASSED" : "FAILED"}`;
+        return res.json(report);
+      } catch {
+        // Fall through to error response
+      }
+    }
+    return res.status(500).json({ error: "SELinux linter failed", detail: err?.message || stderr || "Unknown error" });
   });
 });
 
