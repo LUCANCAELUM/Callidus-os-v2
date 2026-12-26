@@ -1,0 +1,28 @@
+// Callidus OS — Privileged Home Launcher (Soong Build Blueprint)
+// Uses pure Android framework Views to compile reliably across AOSP 15 Soong releases
+// without fragile Jetpack Compose compiler plugin coupling.
+
+android_app {
+    name: "CallidusLauncher",
+    srcs: ["src/**/*.kt"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    overrides: [
+        "Launcher3",
+        "Launcher3QuickStep",
+        "Home",
+    ],
+    static_libs: [
+        "androidx.core_core-ktx",
+    ],
+    required: [
+        "privapp-permissions-callidus.xml",
+        "CallidusShieldService",
+    ],
+    optimize: {
+        enabled: true,
+        shrink_resources: true,
+    },
+}

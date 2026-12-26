@@ -2,7 +2,11 @@
 # Include inside device/<oem>/<codename>/BoardConfig.mk on your Linux build host.
 
 TARGET_ARCH := arm64
+ifeq ($(TARGET_DEVICE),FP5)
+TARGET_ARCH_VARIANT := armv8-2a
+else
 TARGET_ARCH_VARIANT := armv9-a
+endif
 TARGET_CPU_ABI := arm64-v8a
 
 # Seamless A/B Updates & Immutable EROFS Read-Only Partitions
@@ -29,5 +33,5 @@ BOARD_KERNEL_CMDLINE += androidboot.selinux=enforcing
 BOARD_KERNEL_CMDLINE += init_on_alloc=1 init_on_free=1 slab_nomerge page_alloc.shuffle=1
 BOARD_KERNEL_CMDLINE += pti=on randomize_kstack_offset=on vsyscall=none
 
-# Strict SELinux Policy Overlay
-BOARD_VENDOR_SEPOLICY_DIRS += device/callidus/common/sepolicy
+# Strict SELinux Policy Overlay (system_ext private so /system/bin file_contexts & system_file_type pass Treble)
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/callidus/common/sepolicy

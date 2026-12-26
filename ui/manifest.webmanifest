@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Callidus OS",
+  "short_name": "Callidus OS",
+  "description": "Installable privacy-first mobile OS shell with offline support, hardened security workflows, and the Linux AOSP build suite.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0b1120",
+  "background_color": "#050811",
+  "categories": ["security", "utilities", "productivity"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

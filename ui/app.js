@@ -24,6 +24,7 @@ const HOME_PAGES_BASE = [
       { id: "shield", label: "Shield", cat: "privacy", accent: true },
       { id: "mixnet", label: "Mixnet", cat: "privacy" },
       { id: "radios", label: "Radios", cat: "privacy" },
+      { id: "sensors", label: "Sensors", cat: "privacy" },
       { id: "vault", label: "Vault", cat: "privacy" },
       { id: "sanitizer", label: "Sanitizer", cat: "privacy" },
       { id: "memory", label: "Memory", cat: "privacy" },
@@ -68,6 +69,7 @@ const DEFAULT_PREFS = {
   wallpaperDim: 0.12,
   colorHarmony: "emerald",
   wallpaperPreset: "obsidian",
+  batteryStyle: "percentage",
   lockedApps: [],
   hiddenApps: [],
 };
@@ -142,6 +144,22 @@ let passwordsCategory = "All";
 let revealedPasswordIds = new Set();
 let passwordsCopiedId = null;
 let passwordsCopiedTimeout = null;
+let glassWidgetIdx = 0;
+let selectedCircuitNodeIdx = 1;
+let pqDraftMessage = "Verified session key material · quantum-safe handoff";
+let lastPqVerifyResult = null;
+let vendorCheckTarget = "shiba";
+let lastVendorCheck = null;
+let vendorCheckLoading = false;
+let sensorVizTimer = null;
+let sensorPaused = false;
+let gyroHistory = [];
+let luxHistory = [];
+let lastSensorSample = null;
+let auditTimelineFilter = "all";
+let auditTimelineHour = null;
+let backupStatusMsg = "";
+let backupStatusError = false;
 let passwordsShowAddModal = false;
 let passwordsShowGen = false;
 let genLength = 20;
@@ -617,6 +635,7 @@ function updateIndicators() {
 
   renderLockWidgets();
   renderNowBrief();
+  renderGlassWidgetStack();
   updateNowBar();
 
   document.getElementById("lastActionCaption").textContent = `${osState.lastAction} · interactive architecture prototype (not a flashable ARM64 ROM)`;
@@ -630,7 +649,11 @@ function updateIndicators() {
     document.getElementById("volumeSlider").value = String(qt.volume);
     document.getElementById("volumeVal").textContent = `${qt.volume}%`;
     const batLevel = document.getElementById("batteryLevel");
-    if (batLevel) batLevel.textContent = qt.batterySaver ? "98% · Saver" : "98%";
+    if (batLevel) {
+      if (prefs.batteryStyle === "icon") batLevel.textContent = "🔋";
+      else if (prefs.batteryStyle === "both") batLevel.textContent = "🔋 98%";
+      else batLevel.textContent = qt.batterySaver ? "98% · Saver" : "98%";
+    }
     const batBtn = document.getElementById("shadeBatteryBtn");
     const batSub = document.getElementById("shadeBatterySub");
     if (batBtn) batBtn.classList.toggle("saver-on", Boolean(qt.batterySaver));
@@ -1382,7 +1405,8 @@ function renderSettingsApp(body, titleEl, metaEl) {
       ["Play Store & APK", "Sandboxed GMS & APK sideloading audit", "play", "playstore"],
       ["Accessibility", "Text scaling, high contrast, haptic touch", "accessibility", "settings"],
       ["Linux Kernel Config", "CPU freq graph, governor, LSM & sysctl", "kernel", "terminal"],
-      ["System & Developer", "Language, date/time, backup, reset options", "system", "settings"],
+      ["Updates & Fastboot", "A/B partition slots & verified boot flasher", "updates", "memory"],
+      ["System, Backup & Install", "Theme, encrypted backup, PWA & offline", "system", "settings"],
       ["About Callidus OS", "Attestation digest & 3D boot reveal", "about", "settings"],
     ];
 
@@ -1460,6 +1484,29 @@ function renderSettingsApp(body, titleEl, metaEl) {
         openApp("settings", true);
       })
     );
+
+    const batRow = el("div", "row");
+    const bLabel = el("div", "row-label");
+    bLabel.append(el("span", "", "Battery Indicator Style"), el("small", "", "Percentage, icon, or both"));
+    const bSel = el("select");
+    bSel.style.width = "120px";
+    [
+      ["percentage", "Percentage"],
+      ["icon", "Icon Only"],
+      ["both", "Icon & %"],
+    ].forEach(([v, t]) => {
+      const o = el("option", "", t);
+      o.value = v;
+      if (prefs.batteryStyle === v) o.selected = true;
+      bSel.appendChild(o);
+    });
+    bSel.onchange = () => {
+      prefs.batteryStyle = bSel.value;
+      savePrefs();
+      applyUiPrefs();
+    };
+    batRow.append(bLabel, bSel);
+    block.appendChild(batRow);
 
     const clockRow = el("div", "row");
     const cLabel = el("div", "row-label");
@@ -1959,19 +2006,209 @@ function renderSettingsApp(body, titleEl, metaEl) {
     return;
   }
 
-  if (settingsView === "system") {
-    titleEl.textContent = "System & Developer";
-    const block = el("div", "section-block");
-    block.appendChild(el("div", "kv-line", "Language & Region: English (United States)"));
-    block.appendChild(el("div", "kv-line", "Date & Time: Automatic (UTC+00:00)"));
-    block.appendChild(el("div", "kv-line", `AOSP Build Target: Callidus OS v${osState.version} (ARM64)`));
+  if (settingsView === "updates") {
+    titleEl.textContent = "Updates & Fastboot";
+    renderFastbootManager(body, () => openApp("settings", true));
+    const openKitBtn = el("button", "btn btn-secondary btn-block", "Inspect OS Build & Android Blueprints →");
+    openKitBtn.type = "button";
+    openKitBtn.onclick = () => {
+      memTab = "build";
+      openApp("memory");
+    };
+    body.appendChild(openKitBtn);
+    return;
+  }
 
+  if (settingsView === "system") {
+    titleEl.textContent = "System, Backup & Install";
+
+    // 1. Theme & Appearance Quick Controls
+    const themeCard = el("div", "section-block");
+    themeCard.appendChild(el("div", "section-title", "Appearance & Theme"));
+    themeCard.appendChild(
+      makeToggleRow(
+        "Light Theme",
+        `Current palette: ${prefs.harmony || "default"} · Status bar: ${prefs.batteryStyle || "percentage"}`,
+        Boolean(prefs.themeLight),
+        "Light",
+        "Dark",
+        false,
+        () => {
+          prefs.themeLight = !prefs.themeLight;
+          savePrefs(prefs);
+          applyUiPrefs();
+          openApp("settings", true);
+        }
+      )
+    );
+    const dispBtn = el("button", "btn btn-secondary btn-block", "Open Display, Wallpaper & Harmony →");
+    dispBtn.type = "button";
+    dispBtn.style.marginTop = "6px";
+    dispBtn.onclick = () => {
+      settingsView = "display";
+      openApp("settings", true);
+    };
+    themeCard.appendChild(dispBtn);
+    body.appendChild(themeCard);
+
+    // 2. Client-Side Encrypted Local Backup & Restore (PBKDF2 + AES-256-GCM)
+    const bakCard = el("div", "section-block");
+    bakCard.appendChild(el("div", "section-title", "Encrypted Settings Backup"));
+    bakCard.appendChild(el("p", "muted-note", "Encrypts your theme, layout, and shell preferences locally in your browser using PBKDF2 (100k SHA-256) + AES-256-GCM. Your passphrase never leaves this device."));
+
+    const passInput = el("input", "text-input");
+    passInput.type = "password";
+    passInput.placeholder = "Backup passphrase (min 6 chars)";
+    passInput.style.marginTop = "6px";
+    bakCard.appendChild(passInput);
+
+    const btnRow = el("div", "pq-btn-row");
+    btnRow.style.marginTop = "8px";
+
+    const exportBtn = el("button", "btn btn-primary", "Export .enc.json");
+    exportBtn.type = "button";
+    exportBtn.onclick = async () => {
+      const pass = passInput.value;
+      if (!pass || pass.length < 6) {
+        backupStatusMsg = "Enter a passphrase of at least 6 characters.";
+        backupStatusError = true;
+        openApp("settings", true);
+        return;
+      }
+      try {
+        const enc = new TextEncoder();
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const baseKey = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
+        const aesKey = await crypto.subtle.deriveKey(
+          { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+          baseKey,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["encrypt"]
+        );
+        const payload = enc.encode(JSON.stringify({ app: "callidus-os", version: 1, exportedAt: new Date().toISOString(), prefs }));
+        const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aesKey, payload);
+        const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+        const bundle = {
+          format: "callidus-encrypted-backup-v1",
+          kdf: "PBKDF2-SHA256-100000",
+          cipher: "AES-256-GCM",
+          salt: toB64(salt),
+          iv: toB64(iv),
+          ciphertext: toB64(ct),
+        };
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "callidus-backup.enc.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        backupStatusMsg = "Encrypted backup exported (callidus-backup.enc.json).";
+        backupStatusError = false;
+      } catch (_err) {
+        backupStatusMsg = "Backup encryption failed in this browser context.";
+        backupStatusError = true;
+      }
+      openApp("settings", true);
+    };
+
+    const importLabel = el("label", "btn btn-secondary", "Restore Backup");
+    importLabel.style.textAlign = "center";
+    importLabel.style.cursor = "pointer";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".json,application/json";
+    fileInput.style.display = "none";
+    fileInput.onchange = async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      const pass = passInput.value;
+      if (!pass || pass.length < 6) {
+        backupStatusMsg = "Enter the backup passphrase before restoring.";
+        backupStatusError = true;
+        openApp("settings", true);
+        return;
+      }
+      try {
+        const bundle = JSON.parse(await file.text());
+        const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+        const enc = new TextEncoder();
+        const baseKey = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
+        const aesKey = await crypto.subtle.deriveKey(
+          { name: "PBKDF2", salt: fromB64(bundle.salt), iterations: 100000, hash: "SHA-256" },
+          baseKey,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["decrypt"]
+        );
+        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(bundle.iv) }, aesKey, fromB64(bundle.ciphertext));
+        const parsed = JSON.parse(new TextDecoder().decode(pt));
+        if (!parsed || typeof parsed.prefs !== "object") throw new Error("Invalid payload");
+        prefs = { ...DEFAULT_PREFS, ...parsed.prefs };
+        savePrefs(prefs);
+        applyUiPrefs();
+        backupStatusMsg = "Encrypted backup restored & applied.";
+        backupStatusError = false;
+      } catch (_err) {
+        backupStatusMsg = "Restore failed — check passphrase or backup file.";
+        backupStatusError = true;
+      }
+      openApp("settings", true);
+    };
+    importLabel.appendChild(fileInput);
+    btnRow.append(exportBtn, importLabel);
+    bakCard.appendChild(btnRow);
+
+    if (backupStatusMsg) {
+      const msgBox = el("div", `pq-result-box ${backupStatusError ? "tampered" : "verified"}`, backupStatusMsg);
+      msgBox.style.marginTop = "8px";
+      bakCard.appendChild(msgBox);
+    }
+    body.appendChild(bakCard);
+
+    // 3. Installable App (PWA) & Offline Cache
+    const pwaCard = el("div", "section-block");
+    pwaCard.appendChild(el("div", "section-title", "App Install & Offline Mode"));
+    const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    pwaCard.appendChild(el("div", "kv-line", `Install State: ${isStandalone ? "Installed (Standalone)" : "Browser Tab"}`));
+    pwaCard.appendChild(el("div", "kv-line", `Connection: ${navigator.onLine ? "Online" : "Offline (Cached Shell)"}`));
+    pwaCard.appendChild(el("div", "kv-line", `Service Worker: ${"serviceWorker" in navigator ? "Supported" : "Unavailable"}`));
+
+    const triggerInstallBtn = el("button", "btn btn-primary btn-block", isStandalone ? "Already Installed" : "Install Callidus OS App");
+    triggerInstallBtn.type = "button";
+    triggerInstallBtn.disabled = isStandalone;
+    triggerInstallBtn.style.marginTop = "8px";
+    triggerInstallBtn.onclick = () => {
+      const globalBtn = document.getElementById("installAppBtn");
+      if (globalBtn) globalBtn.click();
+    };
+    pwaCard.appendChild(triggerInstallBtn);
+
+    const clearCacheBtn = el("button", "btn btn-secondary btn-block", "Clear Offline Cache & Reload");
+    clearCacheBtn.type = "button";
+    clearCacheBtn.style.marginTop = "6px";
+    clearCacheBtn.onclick = async () => {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      window.location.reload();
+    };
+    pwaCard.appendChild(clearCacheBtn);
+    body.appendChild(pwaCard);
+
+    // 4. Region & Panic Actions
+    const sysCard = el("div", "section-block");
+    sysCard.appendChild(el("div", "kv-line", "Language & Region: English (United States)"));
+    sysCard.appendChild(el("div", "kv-line", `AOSP Build Target: Callidus OS v${osState.version} (ARM64)`));
     const vaultBtn = el("button", "btn btn-secondary btn-block", "Verify Encrypted Vault Seed Backup");
     vaultBtn.type = "button";
-    vaultBtn.style.marginTop = "10px";
+    vaultBtn.style.marginTop = "8px";
     vaultBtn.onclick = () => openApp("vault");
-    block.appendChild(vaultBtn);
-
     const wipeBtn = el("button", "btn btn-danger btn-block", "Reset & Trigger Duress Decoy Wipe");
     wipeBtn.type = "button";
     wipeBtn.style.marginTop = "8px";
@@ -1979,8 +2216,8 @@ function renderSettingsApp(body, titleEl, metaEl) {
       applyState(await apiRequest("/api/lock", { method: "POST" }));
       showScreen("lockScreen");
     };
-    block.appendChild(wipeBtn);
-    body.appendChild(block);
+    sysCard.append(vaultBtn, wipeBtn);
+    body.appendChild(sysCard);
     return;
   }
 
@@ -2064,11 +2301,17 @@ function renderSettingsApp(body, titleEl, metaEl) {
     graph.setAttribute("class", "cpu-graph-svg");
     vizBlock.appendChild(graph);
 
+    const thermalPolicy = kc.thermalPolicy || "dynamic";
+    const throttleThresholdC = thermalPolicy === "aggressive" ? 70 : thermalPolicy === "disabled" ? 999 : 75;
     const thermalTrack = el("div", "thermal-bar-track");
     const thermalFill = el("div", "thermal-bar-fill");
     const limitMark = el("div", "thermal-limit-mark");
-    limitMark.style.left = "74%";
-    limitMark.title = "Thermal throttle threshold (74°C)";
+    if (thermalPolicy === "disabled") {
+      limitMark.style.display = "none";
+    } else {
+      limitMark.style.left = `${throttleThresholdC}%`;
+      limitMark.title = `Thermal throttle threshold (${throttleThresholdC}°C · ${thermalPolicy})`;
+    }
     thermalTrack.append(thermalFill, limitMark);
     vizBlock.appendChild(thermalTrack);
 
@@ -2106,9 +2349,8 @@ function renderSettingsApp(body, titleEl, metaEl) {
       const capped = Math.min(rawTarget, saverCap);
       const jitter = (Math.random() - 0.5) * 0.14;
       const estTemp = Math.round(cpuAmbientC + capped * 16.5 + loadFactor * 18);
-      const THROTTLE_C = 74;
-      const isThrottling = estTemp >= THROTTLE_C;
-      const throttleRatio = isThrottling ? Math.max(0.54, 1 - (estTemp - THROTTLE_C) * 0.025) : 1;
+      const isThrottling = estTemp >= throttleThresholdC;
+      const throttleRatio = isThrottling ? Math.max(0.54, 1 - (estTemp - throttleThresholdC) * 0.025) : 1;
       const finalGHz = Math.max(0.5, Number((capped * throttleRatio + jitter).toFixed(2)));
       return { finalGHz, estTemp, isThrottling, saverCap: Math.min(maxGHz, saverCap) };
     }
@@ -2119,7 +2361,13 @@ function renderSettingsApp(body, titleEl, metaEl) {
       freqKpi.textContent = `${sample.finalGHz.toFixed(2)} GHz`;
       tempKpi.textContent = `${sample.estTemp}°C`;
       tempKpi.className = `mono tabular ${sample.isThrottling ? "throttling" : sample.estTemp >= 60 ? "warm" : "cool"}`;
-      stateKpi.textContent = sample.isThrottling ? "Throttling" : sample.estTemp >= 60 ? "Warm" : "Nominal";
+      stateKpi.textContent = sample.isThrottling
+        ? `Throttling (${throttleThresholdC}°C)`
+        : thermalPolicy === "disabled" && sample.estTemp >= 75
+        ? "Unthrottled"
+        : sample.estTemp >= 60
+        ? "Warm"
+        : "Nominal";
       stateKpi.className = sample.isThrottling ? "throttling" : sample.estTemp >= 60 ? "warm" : "cool";
       thermalFill.style.width = `${Math.max(10, Math.min(100, sample.estTemp))}%`;
 
@@ -2246,7 +2494,8 @@ function renderSettingsApp(body, titleEl, metaEl) {
 
     // 1.5 Automated Thermal Policy Selector
     const thermalBlock = el("div", "section-block");
-    thermalBlock.appendChild(el("div", "section-title", "Automated Thermal Policy (75°C Threshold)"));
+    const activeThreshText = (kc.thermalPolicy || "dynamic") === "aggressive" ? "70°C Threshold" : (kc.thermalPolicy || "dynamic") === "disabled" ? "Disabled" : "75°C Threshold";
+    thermalBlock.appendChild(el("div", "section-title", `Automated Thermal Policy (${activeThreshText})`));
     thermalBlock.appendChild(el("p", "muted-note", "Dynamically throttles CPU frequency ceiling when core temperatures exceed threshold."));
     const thermalGrid = el("div", "cmd-chips");
     thermalGrid.style.marginTop = "10px";
@@ -2275,6 +2524,9 @@ function renderSettingsApp(body, titleEl, metaEl) {
     });
     thermalBlock.appendChild(thermalGrid);
     body.appendChild(thermalBlock);
+
+    // 1.75 Per-App CPU Resource Quotas (cgroup cpu.max)
+    renderCpuQuotasSection(body);
 
     // 2. LSM Security Hooks (SELinux / AppArmor / Lockdown / Yama / Landlock)
     const lsmBlock = el("div", "section-block");
@@ -2416,6 +2668,8 @@ function renderPermissionsManager(body, titleEl, metaEl) {
     summaryGrid.appendChild(tile);
   });
   body.appendChild(summaryGrid);
+
+  renderAuditTimelineSection(body);
 
   // Filter Tabs: Requests, Camera, Mic, Location, History
   const tabBar = el("div", "mini-tabs");
@@ -2594,6 +2848,996 @@ function renderPermissionsManager(body, titleEl, metaEl) {
     });
   }
   body.appendChild(histBlock);
+}
+
+// -------------------------------------------------------------
+// Fluid Glassmorphic Home Screen Widget Stack
+// -------------------------------------------------------------
+function renderGlassWidgetStack() {
+  const host = document.getElementById("glassWidgetStack");
+  if (!host || !osState) return;
+  clearNode(host);
+
+  const pq = osState.postQuantumVault || {};
+  const cg = osState.circuitGraph || { protocol: "tor", nodes: [], circuitId: "circ-init" };
+  const totalLatency = (cg.nodes || []).reduce((sum, n) => sum + (Number(n.latency) || 0), 0);
+  const kc = osState.kernelConfig || {};
+  const weather = osState.phone?.weather;
+  const estGHz = kc.governor === "performance" ? "2.48 GHz" : kc.governor === "powersave" ? "0.94 GHz" : kc.governor === "conservative" ? "1.32 GHz" : "1.68 GHz";
+  const estTemp = kc.governor === "performance" ? "64°C" : kc.governor === "powersave" ? "36°C" : "46°C";
+
+  const cards = [
+    {
+      title: "PQ Lattice Vault",
+      tag: `Epoch #${pq.keyEpoch || 1}`,
+      tagClass: "pq",
+      metric: `ML-KEM-768 · ${pq.sessionsCount || 3} tunnels`,
+      sub: pq.lastEnvelope ? `Last sealed: ${pq.lastEnvelope.id} (${pq.lastEnvelope.createdAt})` : "Hybrid FIPS 203/204 keys ready",
+      actions: [
+        ["Rotate", async () => {
+          const res = await apiRequest("/api/crypto/pq-rotate", { method: "POST" });
+          if (res?.status) applyState(res.status);
+        }],
+        ["Open", () => { shieldTab = "pq_vault"; openApp("shield"); }],
+      ],
+    },
+    {
+      title: "SoC Thermal & Quotas",
+      tag: estTemp,
+      tagClass: kc.governor === "performance" ? "warn" : "ok",
+      metric: `${estGHz} · ${kc.governor || "schedutil"}`,
+      sub: `Thermal: ${kc.thermalPolicy || "dynamic"} · ${(osState.cpuQuotas || []).filter((q) => q.throttled).length} app(s) throttled`,
+      actions: [
+        ["Tune", () => { settingsView = "kernel"; openApp("settings"); }],
+      ],
+    },
+    {
+      title: `${String(cg.protocol || "tor").toUpperCase()} Circuit Graph`,
+      tag: `${totalLatency} ms`,
+      tagClass: "ok",
+      metric: `${Math.max(0, (cg.nodes || []).length - 1)} onion hops · ${cg.circuitId || "active"}`,
+      sub: cg.nodes?.[1] ? `Entry: ${cg.nodes[1].nickname} (${cg.nodes[1].location})` : "Tap Rebuild for fresh path",
+      actions: [
+        ["Rebuild", async () => {
+          const res = await apiRequest("/api/net/circuit-rebuild", { method: "POST" });
+          if (res?.status) applyState(res.status);
+        }],
+        ["Graph", () => openApp("mixnet")],
+      ],
+    },
+    {
+      title: "Local Weather & Power",
+      tag: osState.phone?.quickToggles?.batterySaver ? "Saver" : "98%",
+      tagClass: osState.phone?.quickToggles?.batterySaver ? "warn" : "ok",
+      metric: weather?.temp !== undefined ? `${weather.temp}° · ${weather.city}` : "Offline Forecast",
+      sub: weather?.condition || "Zero-telemetry local station cache",
+      actions: [
+        ["Weather", () => openApp("weather")],
+      ],
+    },
+  ];
+
+  glassWidgetIdx = ((glassWidgetIdx % cards.length) + cards.length) % cards.length;
+  const activeCard = cards[glassWidgetIdx];
+
+  const deck = el("div", "glass-widget-deck");
+  const card = el("div", "glass-widget-card");
+  const head = el("div", "glass-widget-head");
+  head.append(el("span", "glass-widget-title", activeCard.title), el("span", `glass-widget-tag ${activeCard.tagClass}`, activeCard.tag));
+
+  const bodyRow = el("div", "glass-widget-body");
+  const copy = el("div", "");
+  copy.append(el("div", "glass-widget-metric", activeCard.metric), el("div", "glass-widget-sub", activeCard.sub));
+
+  const actWrap = el("div", "glass-widget-actions");
+  activeCard.actions.forEach(([label, handler]) => {
+    const b = el("button", "glass-widget-btn", label);
+    b.type = "button";
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      handler();
+    };
+    actWrap.appendChild(b);
+  });
+
+  bodyRow.append(copy, actWrap);
+  card.append(head, bodyRow);
+  deck.appendChild(card);
+
+  const nav = el("div", "glass-widget-nav");
+  const dots = el("div", "glass-widget-dots");
+  cards.forEach((_, idx) => {
+    const dot = el("button", `glass-widget-dot${idx === glassWidgetIdx ? " active" : ""}`);
+    dot.type = "button";
+    dot.setAttribute("aria-label", `Widget ${idx + 1}`);
+    dot.onclick = () => {
+      glassWidgetIdx = idx;
+      renderGlassWidgetStack();
+    };
+    dots.appendChild(dot);
+  });
+
+  const nextBtn = el("button", "glass-widget-cycle", `Next (${glassWidgetIdx + 1}/${cards.length}) ›`);
+  nextBtn.type = "button";
+  nextBtn.onclick = () => {
+    glassWidgetIdx = (glassWidgetIdx + 1) % cards.length;
+    renderGlassWidgetStack();
+  };
+
+  nav.append(dots, nextBtn);
+  host.append(deck, nav);
+}
+
+// -------------------------------------------------------------
+// Per-App CPU Resource Quotas (cgroup cpu.max)
+// -------------------------------------------------------------
+function renderCpuQuotasSection(container) {
+  const quotas = osState.cpuQuotas || [];
+  const block = el("div", "section-block");
+  block.appendChild(el("div", "section-title", `Per-App CPU Resource Quotas (${quotas.length})`));
+  block.appendChild(el("p", "muted-note", "Cap background scheduler share, adjust nice priority, and enforce thermal throttling per isolated sandbox."));
+
+  const list = el("div", "cpu-quota-list");
+  quotas.forEach((q) => {
+    const item = el("div", "cpu-quota-item");
+    const head = el("div", "cpu-quota-head");
+    const title = el("div", "cpu-quota-title");
+    title.append(el("span", "", q.label), el("small", "mono", `usage ${q.usagePct}% · cap ${q.cpuCapPct}% · nice ${q.nice}`));
+
+    const thBtn = el("button", `toggle-btn ${q.throttled ? "warn" : "safe"}`, q.throttled ? "Throttled" : "Unthrottled");
+    thBtn.type = "button";
+    thBtn.onclick = async () => {
+      const res = await apiRequest("/api/kernel/cpu-quotas", {
+        method: "POST",
+        body: JSON.stringify({ appId: q.appId, throttled: !q.throttled }),
+      });
+      if (res?.status) applyState(res.status);
+      openApp("settings", true);
+    };
+    head.append(title, thBtn);
+
+    const bar = el("div", "cpu-usage-bar");
+    const fill = el("div", `cpu-usage-fill${q.throttled ? " throttled" : ""}`);
+    fill.style.width = `${Math.max(4, Math.min(100, q.cpuCapPct))}%`;
+    bar.appendChild(fill);
+
+    const ctrl = el("div", "cpu-quota-controls");
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "10";
+    slider.max = "100";
+    slider.step = "5";
+    slider.value = String(q.cpuCapPct);
+    const smallCap = el("span", "mono tabular", `${q.cpuCapPct}%`);
+    smallCap.style.fontSize = "10px";
+    smallCap.style.width = "32px";
+    slider.oninput = () => {
+      smallCap.textContent = `${slider.value}%`;
+      fill.style.width = `${slider.value}%`;
+    };
+    slider.onchange = async () => {
+      const res = await apiRequest("/api/kernel/cpu-quotas", {
+        method: "POST",
+        body: JSON.stringify({ appId: q.appId, cpuCapPct: Number(slider.value) }),
+      });
+      if (res?.status) applyState(res.status);
+      openApp("settings", true);
+    };
+
+    const niceSel = document.createElement("select");
+    [-5, -2, 0, 2, 5, 8, 12, 19].forEach((n) => {
+      const opt = el("option", "", `nice ${n}`);
+      opt.value = String(n);
+      if (n === q.nice) opt.selected = true;
+      niceSel.appendChild(opt);
+    });
+    niceSel.onchange = async () => {
+      const res = await apiRequest("/api/kernel/cpu-quotas", {
+        method: "POST",
+        body: JSON.stringify({ appId: q.appId, nice: Number(niceSel.value) }),
+      });
+      if (res?.status) applyState(res.status);
+      openApp("settings", true);
+    };
+
+    ctrl.append(slider, smallCap, niceSel);
+    item.append(head, bar, ctrl);
+    list.appendChild(item);
+  });
+
+  block.appendChild(list);
+  container.appendChild(block);
+}
+
+// -------------------------------------------------------------
+// Interactive Tor & I2P Circuit Graph with Onion Hop Telemetry
+// -------------------------------------------------------------
+function renderCircuitGraphSection(container) {
+  const cg = osState.circuitGraph || { protocol: "tor", circuitId: "circ-init", uptime: "0m", streamBandwidth: { inKbps: 0, outKbps: 0 }, nodes: [] };
+  const nodes = cg.nodes || [];
+  if (selectedCircuitNodeIdx >= nodes.length) selectedCircuitNodeIdx = 0;
+
+  const card = el("div", "circuit-graph-card");
+  const protoBar = el("div", "circuit-proto-bar");
+  const protoToggle = el("div", "circuit-proto-toggle");
+  ["tor", "i2p"].forEach((proto) => {
+    const active = cg.protocol === proto;
+    const b = el("button", `cmd-chip${active ? " active" : ""}`, proto === "tor" ? "Tor v3" : "I2P Garlic");
+    b.type = "button";
+    if (active) {
+      b.style.borderColor = "var(--accent)";
+      b.style.color = "var(--accent)";
+    }
+    b.onclick = async () => {
+      const res = await apiRequest("/api/net/circuit-protocol", {
+        method: "POST",
+        body: JSON.stringify({ protocol: proto }),
+      });
+      if (res?.status) applyState(res.status);
+      selectedCircuitNodeIdx = 1;
+      openApp("mixnet", true);
+    };
+    protoToggle.appendChild(b);
+  });
+
+  const rebuildBtn = el("button", "glass-widget-btn", "Rebuild Circuit");
+  rebuildBtn.type = "button";
+  rebuildBtn.onclick = async () => {
+    rebuildBtn.disabled = true;
+    rebuildBtn.textContent = "Rebuilding…";
+    const res = await apiRequest("/api/net/circuit-rebuild", { method: "POST" });
+    if (res?.status) applyState(res.status);
+    openApp("mixnet", true);
+  };
+  protoBar.append(protoToggle, rebuildBtn);
+  card.appendChild(protoBar);
+
+  const metaLine = el("div", "kv-line mono", `${cg.circuitId} · up ${cg.uptime || "1m"} · ↓${cg.streamBandwidth?.inKbps || 0} / ↑${cg.streamBandwidth?.outKbps || 0} kbps`);
+  metaLine.style.fontSize = "9.5px";
+  card.appendChild(metaLine);
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("viewBox", "0 0 320 110");
+  svg.setAttribute("class", "circuit-topo-svg");
+
+  const pts = nodes.map((_, i) => {
+    const x = nodes.length <= 1 ? 160 : 34 + (i / (nodes.length - 1)) * 252;
+    const y = i % 2 === 0 ? 64 : 38;
+    return { x, y };
+  });
+
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const ln = document.createElementNS(svgNS, "line");
+    ln.setAttribute("x1", String(pts[i].x));
+    ln.setAttribute("y1", String(pts[i].y));
+    ln.setAttribute("x2", String(pts[i + 1].x));
+    ln.setAttribute("y2", String(pts[i + 1].y));
+    ln.setAttribute("stroke", cg.protocol === "i2p" ? "#a855f7" : "#38bdf8");
+    ln.setAttribute("stroke-width", "2.2");
+    ln.setAttribute("class", "circuit-pulse-beam");
+    svg.appendChild(ln);
+  }
+
+  nodes.forEach((node, idx) => {
+    const isSel = idx === selectedCircuitNodeIdx;
+    const g = document.createElementNS(svgNS, "g");
+    const circle = document.createElementNS(svgNS, "circle");
+    circle.setAttribute("cx", String(pts[idx].x));
+    circle.setAttribute("cy", String(pts[idx].y));
+    circle.setAttribute("r", isSel ? "11" : "8");
+    circle.setAttribute("fill", idx === 0 ? "#10b981" : cg.protocol === "i2p" ? "#a855f7" : "#38bdf8");
+    circle.setAttribute("stroke", isSel ? "#ffffff" : "rgba(255,255,255,0.45)");
+    circle.setAttribute("stroke-width", isSel ? "2.5" : "1.2");
+    circle.setAttribute("class", "circuit-node-dot");
+    circle.style.transformOrigin = `${pts[idx].x}px ${pts[idx].y}px`;
+    circle.onclick = () => {
+      selectedCircuitNodeIdx = idx;
+      openApp("mixnet", true);
+    };
+    g.appendChild(circle);
+
+    const lbl = document.createElementNS(svgNS, "text");
+    lbl.setAttribute("x", String(pts[idx].x));
+    lbl.setAttribute("y", String(pts[idx].y + (idx % 2 === 0 ? 24 : -16)));
+    lbl.setAttribute("text-anchor", "middle");
+    lbl.setAttribute("fill", "#e2e8f0");
+    lbl.setAttribute("font-size", "9");
+    lbl.textContent = node.role.split(" ")[0];
+    g.appendChild(lbl);
+    svg.appendChild(g);
+  });
+  card.appendChild(svg);
+
+  const selNode = nodes[selectedCircuitNodeIdx];
+  if (selNode) {
+    const detail = el("div", "circuit-node-card");
+    detail.append(
+      el("strong", "", `${selNode.role}: ${selNode.nickname}`),
+      el("span", "mono", `${selNode.ip} · ${selNode.latency || 0} ms · ${selNode.location}`),
+      el("small", "muted-note", `Flags: ${(selNode.flags || []).join(", ")} · Digest: ${selNode.digest || "n/a"}`)
+    );
+    card.appendChild(detail);
+  }
+
+  container.appendChild(card);
+}
+
+// -------------------------------------------------------------
+// Automated Hardware Vendor Blob Compatibility Checker (Inline)
+// -------------------------------------------------------------
+function renderVendorBlobChecker(container) {
+  const vendorBlock = el("div", "section-block");
+  vendorBlock.style.marginTop = "10px";
+  vendorBlock.appendChild(el("div", "section-title", "OEM Vendor Blob Compatibility Checker"));
+  vendorBlock.appendChild(el("p", "muted-note", "Diagnostic checklist against os-build/device/callidus_devices.json. Proprietary blobs must be extracted locally on a Linux build host."));
+
+  const controls = el("div", "vendor-scan-controls");
+  const targetSel = document.createElement("select");
+  [
+    ["shiba", "Google Pixel 8 (shiba)"],
+    ["husky", "Google Pixel 8 Pro (husky)"],
+    ["tokay", "Google Pixel 9 (tokay)"],
+    ["FP5", "Fairphone 5 (FP5)"],
+  ].forEach(([code, label]) => {
+    const opt = el("option", "", label);
+    opt.value = code;
+    if (code === vendorCheckTarget) opt.selected = true;
+    targetSel.appendChild(opt);
+  });
+  targetSel.onchange = () => {
+    vendorCheckTarget = targetSel.value;
+    lastVendorCheck = null;
+    openApp("shield", true);
+  };
+
+  const runCheckBtn = el("button", "btn btn-secondary", vendorCheckLoading ? "Scanning…" : "Run Scan");
+  runCheckBtn.type = "button";
+  runCheckBtn.disabled = vendorCheckLoading;
+  runCheckBtn.onclick = async () => {
+    vendorCheckLoading = true;
+    openApp("shield", true);
+    try {
+      const res = await apiRequest(`/api/platform/vendor-check?codename=${encodeURIComponent(vendorCheckTarget)}`);
+      lastVendorCheck = res;
+    } finally {
+      vendorCheckLoading = false;
+      openApp("shield", true);
+    }
+  };
+  controls.append(targetSel, runCheckBtn);
+  vendorBlock.appendChild(controls);
+
+  if (lastVendorCheck && lastVendorCheck.codename === vendorCheckTarget) {
+    const summary = el("div", "pq-result-box verified");
+    summary.append(
+      el("strong", "", `${lastVendorCheck.device} — ${lastVendorCheck.status}`),
+      el("div", "mono", `${lastVendorCheck.soc} · ${lastVendorCheck.kernelBranch}`),
+      el("div", "", `Tool: ${lastVendorCheck.extractionTool} · Scanned ${lastVendorCheck.scannedAt}`)
+    );
+    vendorBlock.appendChild(summary);
+
+    const blobList = el("div", "vendor-blob-list");
+    (lastVendorCheck.blobs || []).forEach((blob) => {
+      const row = el("div", "vendor-blob-row");
+      const meta = el("div", "vendor-blob-meta");
+      meta.append(el("strong", "mono", blob.name), el("small", "", `${blob.vendor} · SHA-256 ${blob.sha256}`));
+      const tagCls = /isolated|gated/i.test(blob.status) ? "isolated" : /fallback/i.test(blob.status) ? "fallback" : "";
+      row.append(meta, el("span", `blob-status-tag${tagCls ? ` ${tagCls}` : ""}`, blob.status));
+      blobList.appendChild(row);
+    });
+    vendorBlock.appendChild(blobList);
+
+    const checksTitle = el("div", "section-title", "Kernel & Hardware Security Hooks");
+    checksTitle.style.marginTop = "10px";
+    vendorBlock.appendChild(checksTitle);
+    const checkList = el("div", "vendor-blob-list");
+    (lastVendorCheck.checks || []).forEach((chk) => {
+      const row = el("div", "vendor-blob-row");
+      const meta = el("div", "vendor-blob-meta");
+      meta.append(el("strong", "", chk.check), el("small", "", chk.details));
+      const tagCls = chk.result === "Fallback" || chk.result === "Warning" ? "warn" : "";
+      row.append(meta, el("span", `blob-status-tag${tagCls ? ` ${tagCls}` : ""}`, chk.result));
+      checkList.appendChild(row);
+    });
+    vendorBlock.appendChild(checkList);
+  }
+
+  container.appendChild(vendorBlock);
+}
+
+// -------------------------------------------------------------
+// Hardware Sensors Telemetry (Magnetometer, Gyroscope, Lux)
+// -------------------------------------------------------------
+function renderHardwareSensorsApp(container) {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const makeSvg = (tag, attrs = {}) => {
+    const node = document.createElementNS(svgNS, tag);
+    Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
+    return node;
+  };
+
+  if (sensorVizTimer) {
+    clearInterval(sensorVizTimer);
+    sensorVizTimer = null;
+  }
+
+  // Top Control Bar (Live/Pause + Scenario Chips + Calibrate)
+  const ctrlCard = el("div", "section-block sensor-ctrl-card");
+  const ctrlHead = el("div", "sensor-card-head");
+  const streamBadge = el("span", `sensor-live-badge${sensorPaused ? " paused" : ""}`, sensorPaused ? "PAUSED" : "LIVE · 4 Hz");
+  const pauseBtn = el("button", "glass-widget-btn", sensorPaused ? "Resume" : "Pause");
+  pauseBtn.type = "button";
+  pauseBtn.onclick = () => {
+    sensorPaused = !sensorPaused;
+    streamBadge.className = `sensor-live-badge${sensorPaused ? " paused" : ""}`;
+    streamBadge.textContent = sensorPaused ? "PAUSED" : "LIVE · 4 Hz";
+    pauseBtn.textContent = sensorPaused ? "Resume" : "Pause";
+  };
+  const calBtn = el("button", "glass-widget-btn", "Calibrate");
+  calBtn.type = "button";
+  const actGrp = el("div", "sensor-btn-group");
+  actGrp.append(pauseBtn, calBtn);
+  ctrlHead.append(streamBadge, actGrp);
+  ctrlCard.appendChild(ctrlHead);
+
+  const modeRow = el("div", "cmd-chips");
+  modeRow.style.marginTop = "8px";
+  const modeButtons = new Map();
+  [
+    ["stationary", "Stationary"],
+    ["handheld", "Handheld"],
+    ["moving", "In Motion"],
+    ["magnet_near", "Near Magnet"],
+  ].forEach(([modeId, modeLabel]) => {
+    const b = el("button", "cmd-chip", modeLabel);
+    b.type = "button";
+    b.onclick = async () => {
+      const res = await apiRequest("/api/sensors/mode", {
+        method: "POST",
+        body: JSON.stringify({ mode: modeId }),
+      });
+      if (res?.status) applyState(res.status);
+      if (res?.telemetry) updateVisuals(res.telemetry);
+    };
+    modeButtons.set(modeId, b);
+    modeRow.appendChild(b);
+  });
+  ctrlCard.appendChild(modeRow);
+  const calMeta = el("small", "muted-note mono", "IIO HAL calibrated: Boot");
+  calMeta.style.display = "block";
+  calMeta.style.marginTop = "6px";
+  ctrlCard.appendChild(calMeta);
+  container.appendChild(ctrlCard);
+
+  // 1. Magnetometer (Compass Rose + 3-Axis Vector Bars)
+  const magCard = el("div", "section-block sensor-viz-card");
+  const magHead = el("div", "sensor-card-head");
+  const magTitle = el("div", "section-title", "Magnetometer (3-Axis Compass)");
+  magTitle.style.margin = "0";
+  const magBadge = el("span", "sensor-pill ok", "Normal Field");
+  magHead.append(magTitle, magBadge);
+  magCard.appendChild(magHead);
+
+  const magLayout = el("div", "sensor-mag-layout");
+  const compassSvg = makeSvg("svg", { viewBox: "0 0 120 120", class: "sensor-compass-svg" });
+  compassSvg.appendChild(makeSvg("circle", { cx: 60, cy: 60, r: 52, fill: "rgba(15,23,42,0.55)", stroke: "rgba(148,163,184,0.3)", "stroke-width": 1.5 }));
+  compassSvg.appendChild(makeSvg("circle", { cx: 60, cy: 60, r: 36, fill: "none", stroke: "rgba(148,163,184,0.18)", "stroke-dasharray": "3 3" }));
+  [
+    ["N", 60, 19, "#ef4444"],
+    ["S", 60, 108, "#94a3b8"],
+    ["E", 104, 63, "#94a3b8"],
+    ["W", 16, 63, "#94a3b8"],
+  ].forEach(([ch, x, y, fill]) => {
+    const t = makeSvg("text", { x, y, "text-anchor": "middle", fill, "font-size": "10", "font-weight": "700" });
+    t.textContent = ch;
+    compassSvg.appendChild(t);
+  });
+  const needleGroup = makeSvg("g", { transform: "rotate(0 60 60)" });
+  needleGroup.appendChild(makeSvg("polygon", { points: "60,24 54,60 66,60", fill: "#ef4444" }));
+  needleGroup.appendChild(makeSvg("polygon", { points: "60,96 54,60 66,60", fill: "#38bdf8", opacity: "0.75" }));
+  needleGroup.appendChild(makeSvg("circle", { cx: 60, cy: 60, r: 4, fill: "#f8fafc" }));
+  compassSvg.appendChild(needleGroup);
+
+  const magRight = el("div", "sensor-axis-stack");
+  const magReadout = el("div", "sensor-big-metric mono tabular", "38° · 48.2 µT");
+  const mkAxisBar = (axisLabel, color) => {
+    const row = el("div", "sensor-axis-row");
+    const lbl = el("span", "mono", axisLabel);
+    lbl.style.color = color;
+    const track = el("div", "sensor-axis-track");
+    const fill = el("div", "sensor-axis-fill");
+    fill.style.background = color;
+    track.appendChild(fill);
+    const val = el("span", "mono tabular sensor-axis-val", "0.0");
+    row.append(lbl, track, val);
+    return { row, fill, val };
+  };
+  const magX = mkAxisBar("X", "#38bdf8");
+  const magY = mkAxisBar("Y", "#34d399");
+  const magZ = mkAxisBar("Z", "#c084fc");
+  magRight.append(magReadout, magX.row, magY.row, magZ.row);
+  magLayout.append(compassSvg, magRight);
+  magCard.appendChild(magLayout);
+  container.appendChild(magCard);
+
+  // 2. Gyroscope (Artificial Horizon + 3-Axis Scrolling Waveform)
+  const gyroCard = el("div", "section-block sensor-viz-card");
+  const gyroHead = el("div", "sensor-card-head");
+  const gyroTitle = el("div", "section-title", "Gyroscope (Angular Velocity)");
+  gyroTitle.style.margin = "0";
+  const gyroGateBtn = el("button", "toggle-btn safe", "Allowed");
+  gyroGateBtn.type = "button";
+  gyroGateBtn.onclick = async () => {
+    applyState(await apiRequest("/api/sensors/motion/toggle", { method: "POST" }));
+    const fresh = await apiRequest("/api/sensors/telemetry");
+    updateVisuals(fresh);
+  };
+  gyroHead.append(gyroTitle, gyroGateBtn);
+  gyroCard.appendChild(gyroHead);
+
+  const gyroLayout = el("div", "sensor-gyro-layout");
+  const horizonSvg = makeSvg("svg", { viewBox: "0 0 110 110", class: "sensor-horizon-svg" });
+  const clipId = "gyroHorizonClip";
+  const defs = makeSvg("defs");
+  const clip = makeSvg("clipPath", { id: clipId });
+  clip.appendChild(makeSvg("circle", { cx: 55, cy: 55, r: 46 }));
+  defs.appendChild(clip);
+  horizonSvg.appendChild(defs);
+  const horizonInner = makeSvg("g", { "clip-path": `url(#${clipId})` });
+  const horizonTilt = makeSvg("g", { transform: "translate(0 0) rotate(0 55 55)" });
+  horizonTilt.appendChild(makeSvg("rect", { x: -40, y: -40, width: 190, height: 95, fill: "rgba(56,189,248,0.22)" }));
+  horizonTilt.appendChild(makeSvg("rect", { x: -40, y: 55, width: 190, height: 95, fill: "rgba(168,85,247,0.2)" }));
+  horizonTilt.appendChild(makeSvg("line", { x1: -30, y1: 55, x2: 140, y2: 55, stroke: "#38bdf8", "stroke-width": 2 }));
+  horizonTilt.appendChild(makeSvg("line", { x1: 35, y1: 39, x2: 75, y2: 39, stroke: "rgba(255,255,255,0.45)", "stroke-width": 1 }));
+  horizonTilt.appendChild(makeSvg("line", { x1: 35, y1: 71, x2: 75, y2: 71, stroke: "rgba(255,255,255,0.45)", "stroke-width": 1 }));
+  horizonInner.appendChild(horizonTilt);
+  horizonSvg.appendChild(horizonInner);
+  horizonSvg.appendChild(makeSvg("circle", { cx: 55, cy: 55, r: 46, fill: "none", stroke: "rgba(148,163,184,0.35)", "stroke-width": 1.6 }));
+  horizonSvg.appendChild(makeSvg("line", { x1: 34, y1: 55, x2: 47, y2: 55, stroke: "#f8fafc", "stroke-width": 2 }));
+  horizonSvg.appendChild(makeSvg("line", { x1: 63, y1: 55, x2: 76, y2: 55, stroke: "#f8fafc", "stroke-width": 2 }));
+  horizonSvg.appendChild(makeSvg("circle", { cx: 55, cy: 55, r: 2.5, fill: "#fbbf24" }));
+
+  const gyroStats = el("div", "sensor-axis-stack");
+  const gyroAngles = el("div", "sensor-big-metric mono tabular", "P 0.0° · R 0.0°");
+  const gyroSub = el("div", "sensor-sub-line mono", "X 0.00 · Y 0.00 · Z 0.00 rad/s");
+  const gyroWaveSvg = makeSvg("svg", { viewBox: "0 0 180 54", class: "sensor-wave-svg" });
+  gyroWaveSvg.appendChild(makeSvg("line", { x1: 0, y1: 27, x2: 180, y2: 27, stroke: "rgba(148,163,184,0.22)", "stroke-dasharray": "3 3" }));
+  const waveX = makeSvg("polyline", { fill: "none", stroke: "#38bdf8", "stroke-width": 1.8, points: "" });
+  const waveY = makeSvg("polyline", { fill: "none", stroke: "#34d399", "stroke-width": 1.8, points: "" });
+  const waveZ = makeSvg("polyline", { fill: "none", stroke: "#c084fc", "stroke-width": 1.8, points: "" });
+  gyroWaveSvg.append(waveX, waveY, waveZ);
+  gyroStats.append(gyroAngles, gyroSub, gyroWaveSvg);
+  gyroLayout.append(horizonSvg, gyroStats);
+  gyroCard.appendChild(gyroLayout);
+  const gyroNotice = el("small", "muted-note", "Hardware kill-switch cuts Motion/Gyro to zero for app isolation.");
+  gyroNotice.style.display = "block";
+  gyroNotice.style.marginTop = "6px";
+  gyroCard.appendChild(gyroNotice);
+  container.appendChild(gyroCard);
+
+  // 3. Ambient Light Intensity (Semicircular Lux Arc + History + Slider)
+  const luxCard = el("div", "section-block sensor-viz-card");
+  const luxHead = el("div", "sensor-card-head");
+  const luxTitle = el("div", "section-title", "Ambient Light Intensity (ALS)");
+  luxTitle.style.margin = "0";
+  const luxZoneTag = el("span", "sensor-pill ok", "Office / Indoor");
+  luxHead.append(luxTitle, luxZoneTag);
+  luxCard.appendChild(luxHead);
+
+  const luxLayout = el("div", "sensor-lux-layout");
+  const luxArcSvg = makeSvg("svg", { viewBox: "0 0 180 96", class: "sensor-lux-svg" });
+  luxArcSvg.appendChild(makeSvg("path", { d: "M 18 82 A 72 72 0 0 1 162 82", fill: "none", stroke: "rgba(148,163,184,0.22)", "stroke-width": 12, "stroke-linecap": "round" }));
+  const luxArcFill = makeSvg("path", { d: "M 18 82 A 72 72 0 0 1 162 82", fill: "none", stroke: "#fbbf24", "stroke-width": 12, "stroke-linecap": "round", "stroke-dasharray": "226", "stroke-dashoffset": "120" });
+  luxArcSvg.appendChild(luxArcFill);
+  const luxArcVal = makeSvg("text", { x: 90, y: 68, "text-anchor": "middle", fill: "#f8fafc", "font-size": "22", "font-weight": "700" });
+  luxArcVal.textContent = "340";
+  const luxArcUnit = makeSvg("text", { x: 90, y: 84, "text-anchor": "middle", fill: "#94a3b8", "font-size": "10", "font-weight": "600" });
+  luxArcUnit.textContent = "lux · 3800K";
+  luxArcSvg.append(luxArcVal, luxArcUnit);
+
+  const luxMeta = el("div", "sensor-lux-meta");
+  const luxBrightLine = el("div", "kv-line mono", "Auto-Brightness: 72%");
+  const luxHistSvg = makeSvg("svg", { viewBox: "0 0 160 44", class: "sensor-wave-svg" });
+  const luxHistArea = makeSvg("path", { d: "", fill: "rgba(251,191,36,0.18)" });
+  const luxHistLine = makeSvg("polyline", { fill: "none", stroke: "#fbbf24", "stroke-width": 1.8, points: "" });
+  luxHistSvg.append(luxHistArea, luxHistLine);
+  luxMeta.append(luxBrightLine, luxHistSvg);
+  luxLayout.append(luxArcSvg, luxMeta);
+  luxCard.appendChild(luxLayout);
+
+  const luxSliderWrap = el("div", "cpu-control-row");
+  luxSliderWrap.style.marginTop = "8px";
+  const luxLabelRow = el("div", "slider-label-row");
+  const luxLabelVal = el("span", "mono tabular", "Auto");
+  const luxResetBtn = el("button", "glass-widget-cycle", "Reset Auto");
+  luxResetBtn.type = "button";
+  luxLabelRow.append(el("small", "", "Simulate Ambient Light Override"), luxLabelVal, luxResetBtn);
+  const luxSlider = document.createElement("input");
+  luxSlider.type = "range";
+  luxSlider.min = "1";
+  luxSlider.max = "6000";
+  luxSlider.value = "420";
+  luxSlider.oninput = () => {
+    luxLabelVal.textContent = `${luxSlider.value} lux`;
+  };
+  luxSlider.onchange = async () => {
+    const res = await apiRequest("/api/sensors/mode", {
+      method: "POST",
+      body: JSON.stringify({ luxOverride: Number(luxSlider.value) }),
+    });
+    if (res?.telemetry) updateVisuals(res.telemetry);
+  };
+  luxResetBtn.onclick = async () => {
+    const res = await apiRequest("/api/sensors/mode", {
+      method: "POST",
+      body: JSON.stringify({ luxOverride: null }),
+    });
+    luxLabelVal.textContent = "Auto";
+    if (res?.telemetry) updateVisuals(res.telemetry);
+  };
+  luxSliderWrap.append(luxLabelRow, luxSlider);
+  luxCard.appendChild(luxSliderWrap);
+  container.appendChild(luxCard);
+
+  // 4. Privacy & Anti-Fingerprinting Sensor Hardening
+  const privCard = el("div", "section-block");
+  const noiseBtn = makeToggleRow(
+    "Sensor Noise Injection",
+    "Masks factory accelerometer/compass bias from trackers",
+    Boolean(osState.antiFingerprint?.sensorNoise),
+    "Protected",
+    "Raw Bias",
+    true,
+    async () => {
+      applyState(await apiRequest("/api/fingerprint/sensorNoise/toggle", { method: "POST" }));
+      openApp("sensors", true);
+    }
+  );
+  privCard.appendChild(noiseBtn);
+  container.appendChild(privCard);
+
+  calBtn.onclick = async () => {
+    calBtn.disabled = true;
+    calBtn.textContent = "Calibrating…";
+    const res = await apiRequest("/api/sensors/calibrate", { method: "POST" });
+    if (res?.status) applyState(res.status);
+    if (res?.telemetry) updateVisuals(res.telemetry);
+    calBtn.disabled = false;
+    calBtn.textContent = "Calibrate";
+  };
+
+  function updateVisuals(sample) {
+    if (!sample) return;
+    lastSensorSample = sample;
+
+    modeButtons.forEach((btn, id) => {
+      const active = sample.mode === id;
+      btn.classList.toggle("active", active);
+      btn.style.borderColor = active ? "var(--accent)" : "";
+      btn.style.color = active ? "var(--accent)" : "";
+    });
+    calMeta.textContent = `Calibrated: ${sample.calibratedAt} · Bias: ${sample.calibration?.gyroBiasMs ?? 0.012} rad/s · ${sample.noiseInjection ? "Noise Active" : "Raw Stream"}`;
+
+    // Magnetometer
+    const mag = sample.magnetometer;
+    needleGroup.setAttribute("transform", `rotate(${mag.headingDeg} 60 60)`);
+    magReadout.textContent = `${mag.headingDeg}° · ${mag.magnitude.toFixed(1)} µT`;
+    magBadge.textContent = mag.interference ? "Magnetic Interference" : "Normal Field";
+    magBadge.className = `sensor-pill ${mag.interference ? "warn" : "ok"}`;
+    const pct = (v) => `${Math.max(4, Math.min(100, (Math.abs(v) / 110) * 100))}%`;
+    magX.fill.style.width = pct(mag.x);
+    magY.fill.style.width = pct(mag.y);
+    magZ.fill.style.width = pct(mag.z);
+    magX.val.textContent = mag.x.toFixed(1);
+    magY.val.textContent = mag.y.toFixed(1);
+    magZ.val.textContent = mag.z.toFixed(1);
+
+    // Gyroscope
+    const gyro = sample.gyroscope;
+    gyroGateBtn.textContent = gyro.gated ? "Cut Off (Safe)" : "Allowed";
+    gyroGateBtn.className = `toggle-btn ${gyro.gated ? "safe" : "warn"}`;
+    gyroNotice.textContent = gyro.gated
+      ? "Motion/Gyro kill-switch is ON — values are zeroed to block gait & tap inference."
+      : "Motion/Gyro is live — toggle above to sever sensor access.";
+    const clampedPitch = Math.max(-28, Math.min(28, gyro.pitchDeg));
+    horizonTilt.setAttribute("transform", `translate(0 ${clampedPitch * 0.9}) rotate(${gyro.rollDeg} 55 55)`);
+    gyroAngles.textContent = `P ${gyro.pitchDeg.toFixed(1)}° · R ${gyro.rollDeg.toFixed(1)}°`;
+    gyroSub.textContent = `X ${gyro.x.toFixed(2)} · Y ${gyro.y.toFixed(2)} · Z ${gyro.z.toFixed(2)} rad/s`;
+
+    gyroHistory = [...gyroHistory.slice(-27), { x: gyro.x, y: gyro.y, z: gyro.z }];
+    const mapWave = (key) =>
+      gyroHistory
+        .map((pt, i) => {
+          const x = (i / Math.max(1, gyroHistory.length - 1)) * 180;
+          const y = 27 - Math.max(-1.6, Math.min(1.6, pt[key])) * 14.5;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(" ");
+    waveX.setAttribute("points", mapWave("x"));
+    waveY.setAttribute("points", mapWave("y"));
+    waveZ.setAttribute("points", mapWave("z"));
+
+    // Ambient Light
+    const als = sample.ambientLight;
+    luxZoneTag.textContent = als.zone;
+    luxZoneTag.className = `sensor-pill ${als.lux > 3000 ? "warn" : "ok"}`;
+    luxArcVal.textContent = String(als.lux);
+    luxArcUnit.textContent = `lux · ${als.colorTempK}K`;
+    const arcNorm = Math.max(0.03, Math.min(1, Math.log10(als.lux + 1) / Math.log10(6001)));
+    luxArcFill.setAttribute("stroke-dashoffset", String(Math.round(226 * (1 - arcNorm))));
+    const arcColor = als.lux < 80 ? "#6366f1" : als.lux < 600 ? "#fbbf24" : als.lux < 2500 ? "#f59e0b" : "#38bdf8";
+    luxArcFill.setAttribute("stroke", arcColor);
+    luxBrightLine.textContent = `Auto-Brightness: ${als.autoBrightnessPct}%`;
+    if (sample.luxOverride !== null) {
+      luxLabelVal.textContent = `${sample.luxOverride} lux`;
+    } else {
+      luxLabelVal.textContent = "Auto";
+    }
+
+    luxHistory = [...luxHistory.slice(-23), als.lux];
+    const maxLux = Math.max(100, ...luxHistory);
+    const lPts = luxHistory.map((v, i) => {
+      const x = (i / Math.max(1, luxHistory.length - 1)) * 160;
+      const y = 40 - (v / maxLux) * 34;
+      return [x, y];
+    });
+    luxHistLine.setAttribute("points", lPts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
+    if (lPts.length > 0) {
+      luxHistArea.setAttribute("d", `M${lPts[0][0].toFixed(1)},42 L${lPts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" L")} L${lPts[lPts.length - 1][0].toFixed(1)},42 Z`);
+    }
+  }
+
+  async function pollTelemetry() {
+    if (activeAppId !== "sensors") {
+      if (sensorVizTimer) {
+        clearInterval(sensorVizTimer);
+        sensorVizTimer = null;
+      }
+      return;
+    }
+    if (sensorPaused) return;
+    try {
+      const sample = await apiRequest("/api/sensors/telemetry");
+      updateVisuals(sample);
+    } catch {
+      // Ignore transient poll errors
+    }
+  }
+
+  if (lastSensorSample) updateVisuals(lastSensorSample);
+  pollTelemetry();
+  sensorVizTimer = setInterval(pollTelemetry, 320);
+}
+
+// -------------------------------------------------------------
+// Fastboot & A/B Partition Slot Manager (Interactive Simulator)
+// -------------------------------------------------------------
+function renderFastbootManager(container, rerender) {
+  const fb = osState.fastboot || { activeSlot: "a", unlocked: true, slots: { a: {}, b: {} }, flashingLog: [] };
+  const activeSlot = (fb.activeSlot || "a").toLowerCase();
+  const nextSlot = activeSlot === "a" ? "b" : "a";
+  const slotParts = (fb.slots && fb.slots[activeSlot]) || {};
+
+  const banner = el("div", "fastboot-banner");
+  const headRow = el("div", "sensor-card-head");
+  const titleWrap = el("div", "");
+  titleWrap.append(
+    el("strong", "", `Active Boot Slot: Slot ${activeSlot.toUpperCase()}`),
+    el("div", "muted-note", `${fb.device || "ARM64 Target"} · ${fb.unlocked ? "Unlocked (AVB Custom Key)" : "Locked (Enforcing)"}`)
+  );
+  const swapBtn = el("button", "btn btn-primary", `Swap to Slot ${nextSlot.toUpperCase()}`);
+  swapBtn.type = "button";
+  swapBtn.onclick = async () => {
+    swapBtn.disabled = true;
+    const res = await apiRequest("/api/fastboot/set-active", {
+      method: "POST",
+      body: JSON.stringify({ slot: nextSlot }),
+    });
+    if (res?.status) applyState(res.status);
+    rerender();
+  };
+  headRow.append(titleWrap, swapBtn);
+  banner.appendChild(headRow);
+
+  const note = el("p", "muted-note", `Bootloader ${fb.bootloaderVersion || "avb-2.0"} · Interactive fastbootd simulation. For physical device flashing, use os-build/scripts/04_sign_and_flash.sh on Linux.`);
+  note.style.margin = "4px 0 0 0";
+  banner.appendChild(note);
+  container.appendChild(banner);
+
+  const partBlock = el("div", "section-block");
+  partBlock.appendChild(el("div", "section-title", `Slot ${activeSlot.toUpperCase()} Partitions & AVB Flashing`));
+  const partEntries = Object.entries(slotParts);
+  partEntries.forEach(([partKey, info]) => {
+    const row = el("div", "vendor-blob-row");
+    row.style.marginBottom = "6px";
+    const meta = el("div", "vendor-blob-meta");
+    meta.append(
+      el("strong", "mono", info.name || `${partKey}_${activeSlot}`),
+      el("small", "", `${info.size || "—"} · ${info.version || info.key || "verified"} · ${info.hash || ""}`)
+    );
+    const actWrap = el("div", "sensor-btn-group");
+    if (info.verified) {
+      actWrap.appendChild(el("span", "blob-status-tag", "AVB OK"));
+    }
+    const fBtn = el("button", "glass-widget-btn", "Flash");
+    fBtn.type = "button";
+    fBtn.onclick = async () => {
+      fBtn.disabled = true;
+      fBtn.textContent = "Flashing…";
+      const res = await apiRequest("/api/fastboot/flash", {
+        method: "POST",
+        body: JSON.stringify({ partition: partKey, slot: activeSlot }),
+      });
+      if (res?.status) applyState(res.status);
+      rerender();
+    };
+    actWrap.appendChild(fBtn);
+    row.append(meta, actWrap);
+    partBlock.appendChild(row);
+  });
+
+  const eraseBtn = el("button", "btn btn-secondary btn-block", "Erase cache Partition");
+  eraseBtn.type = "button";
+  eraseBtn.style.marginTop = "6px";
+  eraseBtn.onclick = async () => {
+    const res = await apiRequest("/api/fastboot/erase", {
+      method: "POST",
+      body: JSON.stringify({ partition: "cache" }),
+    });
+    if (res?.status) applyState(res.status);
+    rerender();
+  };
+  partBlock.appendChild(eraseBtn);
+  container.appendChild(partBlock);
+
+  const logBlock = el("div", "section-block");
+  logBlock.appendChild(el("div", "section-title", "fastbootd Console Log"));
+  const logs = (fb.flashingLog || []).slice(-10);
+  const pre = el("pre", "diff-box mono", logs.length ? logs.join("\n") : "[fastbootd] waiting for command…");
+  pre.style.fontSize = "9.5px";
+  pre.style.maxHeight = "150px";
+  pre.style.overflow = "auto";
+  pre.style.whiteSpace = "pre-wrap";
+  logBlock.appendChild(pre);
+  container.appendChild(logBlock);
+}
+
+// -------------------------------------------------------------
+// 24-Hour Permission & Sensor Access Audit Timeline
+// -------------------------------------------------------------
+function renderAuditTimelineSection(container) {
+  const wrapper = el("div", "section-block audit-timeline-card");
+  container.appendChild(wrapper);
+
+  const load = async () => {
+    try {
+      const data = await apiRequest(`/api/permissions/audit-timeline?filter=${encodeURIComponent(auditTimelineFilter)}`);
+      clearNode(wrapper);
+
+      const head = el("div", "sensor-card-head");
+      const title = el("div", "section-title", "24h Access Audit Timeline");
+      title.style.margin = "0";
+      const kpi = el("span", "sensor-pill ok", `${data.totals.blocked} blocked · ${data.totals.allowed} allowed`);
+      head.append(title, kpi);
+      wrapper.appendChild(head);
+
+      const filterBar = el("div", "cmd-chips");
+      filterBar.style.margin = "8px 0";
+      [
+        ["all", "All"],
+        ["camera", "Camera"],
+        ["mic", "Mic"],
+        ["location", "Location"],
+        ["motion", "Motion"],
+        ["net", "Network"],
+      ].forEach(([key, label]) => {
+        const active = auditTimelineFilter === key;
+        const b = el("button", `cmd-chip${active ? " active" : ""}`, label);
+        b.type = "button";
+        if (active) {
+          b.style.borderColor = "var(--accent)";
+          b.style.color = "var(--accent)";
+        }
+        b.onclick = () => {
+          auditTimelineFilter = key;
+          auditTimelineHour = null;
+          load();
+        };
+        filterBar.appendChild(b);
+      });
+      wrapper.appendChild(filterBar);
+
+      const buckets = data.buckets || [];
+      const maxVal = Math.max(1, ...buckets.map((b) => b.total));
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("viewBox", "0 0 288 78");
+      svg.setAttribute("class", "audit-timeline-svg");
+
+      buckets.forEach((b, idx) => {
+        const x = idx * 12 + 1;
+        const barW = 9;
+        const maxH = 54;
+        const allowedH = (b.allowed / maxVal) * maxH;
+        const blockedH = (b.blocked / maxVal) * maxH;
+        const yBase = 62;
+
+        const bg = document.createElementNS(svgNS, "rect");
+        bg.setAttribute("x", String(x));
+        bg.setAttribute("y", "8");
+        bg.setAttribute("width", String(barW));
+        bg.setAttribute("height", String(maxH));
+        bg.setAttribute("rx", "2");
+        bg.setAttribute("fill", auditTimelineHour === b.hour ? "rgba(59,130,255,0.22)" : "rgba(148,163,184,0.08)");
+        bg.style.cursor = "pointer";
+        bg.onclick = () => {
+          auditTimelineHour = auditTimelineHour === b.hour ? null : b.hour;
+          load();
+        };
+        svg.appendChild(bg);
+
+        if (blockedH > 0) {
+          const br = document.createElementNS(svgNS, "rect");
+          br.setAttribute("x", String(x));
+          br.setAttribute("y", String(yBase - blockedH));
+          br.setAttribute("width", String(barW));
+          br.setAttribute("height", String(Math.max(4, blockedH)));
+          br.setAttribute("rx", "2");
+          br.setAttribute("fill", "#34d399");
+          br.style.pointerEvents = "none";
+          svg.appendChild(br);
+        }
+        if (allowedH > 0) {
+          const ar = document.createElementNS(svgNS, "rect");
+          ar.setAttribute("x", String(x));
+          ar.setAttribute("y", String(yBase - blockedH - allowedH));
+          ar.setAttribute("width", String(barW));
+          ar.setAttribute("height", String(Math.max(4, allowedH)));
+          ar.setAttribute("rx", "2");
+          ar.setAttribute("fill", "#f59e0b");
+          ar.style.pointerEvents = "none";
+          svg.appendChild(ar);
+        }
+        if (idx % 6 === 0 || idx === 23) {
+          const tx = document.createElementNS(svgNS, "text");
+          tx.setAttribute("x", String(x + 4));
+          tx.setAttribute("y", "74");
+          tx.setAttribute("text-anchor", "middle");
+          tx.setAttribute("fill", "#94a3b8");
+          tx.setAttribute("font-size", "7.5");
+          tx.textContent = b.label;
+          svg.appendChild(tx);
+        }
+      });
+      wrapper.appendChild(svg);
+
+      const legend = el("div", "audit-legend-row");
+      legend.append(
+        el("span", "audit-leg blocked", "■ Blocked"),
+        el("span", "audit-leg allowed", "■ Allowed"),
+        el("span", "muted-note", auditTimelineHour !== null ? `Filtering ${String(auditTimelineHour).padStart(2, "0")}:00 UTC` : "Tap any hour bar")
+      );
+      wrapper.appendChild(legend);
+
+      const shownEvents = (data.events || []).filter((e) => auditTimelineHour === null || e.hour === auditTimelineHour).slice(0, 6);
+      const list = el("div", "vendor-blob-list");
+      shownEvents.forEach((ev) => {
+        const row = el("div", "vendor-blob-row");
+        const meta = el("div", "vendor-blob-meta");
+        meta.append(el("strong", "", `${ev.app} · ${ev.category.toUpperCase()}`), el("small", "", `${ev.ts} — ${ev.detail}`));
+        row.append(meta, el("span", `blob-status-tag${ev.action === "allowed" ? " warn" : ""}`, ev.action));
+        list.appendChild(row);
+      });
+      if (!shownEvents.length) {
+        list.appendChild(el("p", "muted-note", "No events recorded for this selection."));
+      }
+      wrapper.appendChild(list);
+    } catch {
+      wrapper.textContent = "Timeline unavailable.";
+    }
+  };
+  load();
 }
 
 // -------------------------------------------------------------
@@ -3465,6 +4709,7 @@ function openApp(appId, bypassLock = false) {
     tabBar.setAttribute("role", "tablist");
     [
       ["sandboxes", "App Sandboxes"],
+      ["pq_vault", "PQ Lattice Vault"],
       ["global", "Global Controls"],
     ].forEach(([id, label]) => {
       const btn = el("button", `shield-tab-btn${shieldTab === id ? " active" : ""}`, label);
@@ -3478,6 +4723,152 @@ function openApp(appId, bypassLock = false) {
       tabBar.appendChild(btn);
     });
     body.appendChild(tabBar);
+
+    if (shieldTab === "pq_vault") {
+      const pq = osState.postQuantumVault || {};
+      const pqCard = el("div", "pq-card");
+
+      const head = el("div", "");
+      const titleRow = el("div", "");
+      titleRow.style.display = "flex";
+      titleRow.style.alignItems = "center";
+      titleRow.style.justifyContent = "space-between";
+      titleRow.style.marginBottom = "6px";
+      const hTitle = el("strong", "", "Post-Quantum Hybrid Enclave");
+      hTitle.style.fontSize = "13px";
+      hTitle.style.color = "var(--text)";
+      titleRow.append(hTitle, el("span", "pq-badge", "NIST ML-KEM + ML-DSA"));
+      const desc = el("p", "muted-note", "Simulated quantum-resistant key encapsulation & signing using module-lattice parameters (FIPS 203 & FIPS 204).");
+      desc.style.margin = "0 0 6px 0";
+      head.append(titleRow, desc);
+      pqCard.appendChild(head);
+
+      pqCard.appendChild(el("div", "kv-line", `Algorithm: ${pq.algorithm || "ML-KEM-768 + ML-DSA-65"}`));
+      pqCard.appendChild(el("div", "kv-line", `Key Epoch: #${pq.keyEpoch || 1} · ${pq.sessionsCount || 3} sessions · ${pq.encapsulationCount || 0} envelopes`));
+
+      const pubKeyBox = el(
+        "div",
+        "diff-box mono",
+        `KEM Public Key:\n${pq.kemPublicKey || "kyber768:pub:pending"}\n\nSignature PubKey:\n${pq.dsaPublicKey || "dilithium65:pub:pending"}`
+      );
+      pubKeyBox.style.fontSize = "9.5px";
+      pubKeyBox.style.marginTop = "4px";
+      pqCard.appendChild(pubKeyBox);
+
+      const rotPqBtn = el("button", "btn btn-secondary btn-block", "Rotate Lattice Keypair");
+      rotPqBtn.type = "button";
+      rotPqBtn.onclick = async () => {
+        rotPqBtn.disabled = true;
+        rotPqBtn.textContent = "Rotating Lattice Keys…";
+        const res = await apiRequest("/api/crypto/pq-rotate", { method: "POST" });
+        lastPqVerifyResult = null;
+        if (res?.status) applyState(res.status);
+        openApp("shield", true);
+      };
+      pqCard.appendChild(rotPqBtn);
+      body.appendChild(pqCard);
+
+      // Interactive Encapsulation & Decryption Demo Vault
+      const demoCard = el("div", "section-block");
+      demoCard.style.marginTop = "10px";
+      demoCard.appendChild(el("div", "section-title", "Encapsulate, Sign & Decrypt Simulator"));
+      demoCard.appendChild(el("p", "muted-note", "Seals your payload with a derived AES-256-GCM shared secret (simulated ML-KEM-768) and signs it with ML-DSA-65."));
+
+      const msgInput = document.createElement("textarea");
+      msgInput.className = "pq-input";
+      msgInput.maxLength = 280;
+      msgInput.value = pqDraftMessage;
+      msgInput.placeholder = "Enter secret payload to encapsulate…";
+      msgInput.oninput = () => {
+        pqDraftMessage = msgInput.value;
+      };
+      demoCard.appendChild(msgInput);
+
+      const encBtn = el("button", "btn btn-primary btn-block", "Encapsulate & Sign Payload");
+      encBtn.type = "button";
+      encBtn.style.marginTop = "8px";
+      encBtn.onclick = async () => {
+        encBtn.disabled = true;
+        encBtn.textContent = "Sealing Envelope…";
+        const res = await apiRequest("/api/crypto/pq-encapsulate", {
+          method: "POST",
+          body: JSON.stringify({ message: pqDraftMessage }),
+        });
+        lastPqVerifyResult = null;
+        if (res?.status) applyState(res.status);
+        openApp("shield", true);
+      };
+      demoCard.appendChild(encBtn);
+
+      if (pq.lastEnvelope) {
+        const env = pq.lastEnvelope;
+        const envBox = el(
+          "div",
+          "diff-box mono",
+          `Envelope: ${env.id} (Epoch #${env.keyEpoch})\nShared Secret: ${env.sharedSecretPreview}\nKEM Ciphertext: ${env.kemCiphertext}\nAES-GCM Payload: ${env.sealedPayload}\nML-DSA-65 Sig: ${env.signature}`
+        );
+        envBox.style.fontSize = "9px";
+        envBox.style.marginTop = "8px";
+        demoCard.appendChild(envBox);
+
+        const btnRow = el("div", "pq-btn-row");
+        btnRow.style.marginTop = "8px";
+
+        const decBtn = el("button", "btn btn-secondary", "Decapsulate & Verify");
+        decBtn.type = "button";
+        decBtn.onclick = async () => {
+          decBtn.disabled = true;
+          const res = await apiRequest("/api/crypto/pq-decapsulate", {
+            method: "POST",
+            body: JSON.stringify({ sealedPayload: env.sealedPayload }),
+          });
+          lastPqVerifyResult = res;
+          if (res?.status) applyState(res.status);
+          openApp("shield", true);
+        };
+
+        const tamperBtn = el("button", "btn btn-secondary", "Test Tamper Reject");
+        tamperBtn.type = "button";
+        tamperBtn.onclick = async () => {
+          const flipped = env.sealedPayload.slice(0, -2) + (env.sealedPayload.endsWith("AA") ? "BB" : "AA");
+          const res = await apiRequest("/api/crypto/pq-decapsulate", {
+            method: "POST",
+            body: JSON.stringify({ sealedPayload: flipped }),
+          });
+          lastPqVerifyResult = res;
+          if (res?.status) applyState(res.status);
+          openApp("shield", true);
+        };
+
+        btnRow.append(decBtn, tamperBtn);
+        demoCard.appendChild(btnRow);
+      }
+
+      if (lastPqVerifyResult) {
+        const resBox = el("div", `pq-result-box ${lastPqVerifyResult.verified ? "verified" : "tampered"}`);
+        resBox.style.marginTop = "8px";
+        if (lastPqVerifyResult.verified) {
+          resBox.append(
+            el("strong", "", "Signature Verified · Decryption Succeeded"),
+            el("div", "", `Recovered Plaintext: ${lastPqVerifyResult.decryptedMessage}`)
+          );
+        } else {
+          resBox.append(
+            el("strong", "", "Tampered Ciphertext Rejected"),
+            el("div", "", lastPqVerifyResult.error || "ML-DSA-65 verification failed.")
+          );
+        }
+        demoCard.appendChild(resBox);
+      }
+
+      body.appendChild(demoCard);
+
+      // Inline Automated Hardware Vendor Blob Compatibility Checker
+      renderVendorBlobChecker(body);
+
+      showScreen("appScreen");
+      return;
+    }
 
     if (shieldTab === "sandboxes") {
       const intro = el(
@@ -3622,6 +5013,8 @@ function openApp(appId, bypassLock = false) {
     );
     body.appendChild(topo);
 
+    renderCircuitGraphSection(body);
+
     const pBlock = el("div", "section-block");
     pBlock.appendChild(el("div", "section-title", "Per-App Stream Isolation"));
     for (const p of osState.policies) {
@@ -3673,6 +5066,10 @@ function openApp(appId, bypassLock = false) {
     });
     body.appendChild(block);
     renderPacketInspection(body);
+  } else if (appId === "sensors") {
+    titleEl.textContent = "Hardware Sensors";
+    metaEl.textContent = "IIO Live";
+    renderHardwareSensorsApp(body);
   } else if (appId === "vault") {
     titleEl.textContent = "Encrypted Vault";
     metaEl.textContent = osState.persona === "decoy" ? "Decoy" : `Key #${osState.vaultMeta.keyGeneration}`;
@@ -3832,6 +5229,13 @@ function openApp(appId, bypassLock = false) {
           "These real Linux kernel configs, AOSP manifests, and AVB RSA-4096 signing scripts live in os-build/ for compiling on a dedicated Linux workstation. Proprietary vendor blobs must be extracted from the OEM factory image."
         )
       );
+      const dlLink = el("a", "btn btn-primary btn-block", "Download Linux AOSP Build Kit (.tar.gz)");
+      dlLink.href = "/api/platform/download-build-kit";
+      dlLink.setAttribute("download", "callidus-os-build-kit.tar.gz");
+      dlLink.style.textAlign = "center";
+      dlLink.style.textDecoration = "none";
+      dlLink.style.marginTop = "8px";
+      noteBlock.appendChild(dlLink);
       body.appendChild(noteBlock);
 
       const loadWrap = el("div", "");
@@ -3900,6 +5304,9 @@ function openApp(appId, bypassLock = false) {
           avbBlock.appendChild(out);
         }
         loadWrap.appendChild(avbBlock);
+
+        // Browser-Based Fastboot & A/B Slot Manager
+        renderFastbootManager(loadWrap, () => renderBuildContent(data));
 
         const fBlock = el("div", "section-block");
         fBlock.appendChild(el("div", "section-title", "Build Host Source Files"));
@@ -4681,3 +6088,87 @@ if (typeof window.initCallidusGestures === "function") {
 }
 
 window.addEventListener("load", tryStartBoot);
+
+// -------------------------------------------------------------
+// Progressive Web App (PWA): Service Worker, Install Prompt & Offline Status
+// -------------------------------------------------------------
+(function initPwaSupport() {
+  const installBtn = document.getElementById("installAppBtn");
+  const iosModal = document.getElementById("iosInstallModal");
+  const iosBody = document.getElementById("iosInstallBody");
+  const closeIosBtn = document.getElementById("closeIosInstallBtn");
+  const offlineBanner = document.getElementById("offlineBanner");
+
+  let deferredInstallPrompt = null;
+  const isStandalone = () =>
+    window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || "");
+
+  function syncInstallButton() {
+    if (!installBtn) return;
+    if (isStandalone()) {
+      installBtn.classList.add("hidden");
+    } else {
+      installBtn.classList.remove("hidden");
+      installBtn.textContent = deferredInstallPrompt ? "Install App" : isIos ? "Install on iOS" : "Install / Build Kit";
+    }
+  }
+
+  function syncOfflineBanner() {
+    if (!offlineBanner) return;
+    offlineBanner.classList.toggle("hidden", navigator.onLine);
+  }
+
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    deferredInstallPrompt = ev;
+    syncInstallButton();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    syncInstallButton();
+  });
+
+  window.addEventListener("online", syncOfflineBanner);
+  window.addEventListener("offline", syncOfflineBanner);
+
+  if (installBtn) {
+    installBtn.onclick = async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === "accepted") {
+          deferredInstallPrompt = null;
+        }
+        syncInstallButton();
+        return;
+      }
+      if (iosBody) {
+        iosBody.textContent = isIos
+          ? "To install on iPhone or iPad, tap Share in Safari, then select Add to Home Screen."
+          : "To install as a standalone app, use your browser menu → Install Callidus OS (or Add to Home Screen on Android).";
+      }
+      if (iosModal) iosModal.classList.remove("hidden");
+    };
+  }
+
+  if (closeIosBtn && iosModal) {
+    closeIosBtn.onclick = () => iosModal.classList.add("hidden");
+    iosModal.onclick = (ev) => {
+      if (ev.target === iosModal) iosModal.classList.add("hidden");
+    };
+  }
+
+  syncInstallButton();
+  syncOfflineBanner();
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
+        // Ignore SW registration failures inside restricted preview iframes
+      });
+    });
+  }
+})();
+

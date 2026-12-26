@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Explicit least-privilege allowlist for Callidus OS privileged packages -->
+<!-- Install to /system/etc/permissions/privapp-permissions-callidus.xml -->
+<permissions>
+    <privapp-permissions package="org.callidusos.launcher">
+        <permission name="android.permission.STATUS_BAR_SERVICE" />
+        <permission name="android.permission.INTERACT_ACROSS_USERS" />
+    </privapp-permissions>
+
+    <privapp-permissions package="org.callidusos.shield">
+        <permission name="android.permission.MANAGE_SENSOR_PRIVACY" />
+        <permission name="android.permission.MANAGE_NETWORK_POLICY" />
+        <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
+    </privapp-permissions>
+</permissions>

@@ -1,4 +1,5 @@
 # Callidus OS — Starter SELinux Enforcing Policy (callidus_sepolicy.te)
+# Compiled under SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS for AOSP 15 Treble compliance.
 # Least-privilege isolation for Callidus privacy daemons and unprivileged sandboxes.
 
 type callidus_mixnet_daemon, domain;
@@ -9,13 +10,14 @@ type callidus_sanitizer_service, domain;
 type callidus_sanitizer_service_exec, exec_type, system_file_type, file_type;
 init_daemon_domain(callidus_sanitizer_service)
 
-# Deny ambient camera, microphone, location, and raw baseband access for untrusted apps
+# Deny direct raw character-device access to camera, audio, GPS, and baseband for untrusted apps
 neverallow untrusted_app_all audio_device:chr_file { read write open };
 neverallow untrusted_app_all camera_device:chr_file { read write open };
 neverallow untrusted_app_all gps_device:chr_file { read write open };
 neverallow untrusted_app_all radio_device:chr_file { read write open };
 
-# Keep mixnet routing confined to netfilter / encrypted socket egress only
+# Keep mixnet routing confined to netfilter / encrypted TCP/UDP egress only
 allow callidus_mixnet_daemon self:capability { net_admin net_raw };
-allow callidus_mixnet_daemon port:tcp_socket name_connect;
+allow callidus_mixnet_daemon self:tcp_socket create_stream_socket_perms;
+allow callidus_mixnet_daemon port_type:tcp_socket name_connect;
 neverallow callidus_mixnet_daemon { camera_device audio_device gps_device }:chr_file *;

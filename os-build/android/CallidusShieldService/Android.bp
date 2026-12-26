@@ -1,0 +1,18 @@
+// Callidus OS — Privileged System Security Service (Soong Blueprint)
+// Enforces hardware sensor kill-switches, per-app firewall state & KeyMint attestation.
+// Uses pure Android framework APIs to avoid fragile Jetpack Compose compiler coupling.
+
+android_app {
+    name: "CallidusShieldService",
+    srcs: ["src/**/*.kt"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    required: [
+        "privapp-permissions-callidus.xml",
+    ],
+    static_libs: [
+        "androidx.core_core-ktx",
+    ],
+}

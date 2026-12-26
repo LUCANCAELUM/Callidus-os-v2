@@ -1,23 +1,14 @@
 # Callidus OS — AOSP Product Makefile Blueprint (callidus_product.mk)
-# Include from device/<oem>/<codename>/callidus_<codename>.mk on build host.
+# Inherited by device/callidus/common/callidus_<codename>.mk on your Linux build host.
 
-PRODUCT_NAME := callidus_arm64
 PRODUCT_BRAND := Callidus
 PRODUCT_MODEL := Callidus Hardened Phone
 PRODUCT_MANUFACTURER := Callidus OS
 
 # Immutable Read-Only Verified Partitions (dm-verity + EROFS)
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
-BOARD_EROFS_COMPRESSOR := lz4hc
 TARGET_RO_FILE_SYSTEM_TYPE := erofs
-BOARD_AVB_ENABLE := true
-BOARD_AVB_ALGORITHM := SHA256_RSA4096
-BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 0
-BOARD_AVB_ROLLBACK_INDEX := $(shell date +%Y%m%d)
-
-# SELinux Strictly Enforcing (No Permissive Boot Allowed)
-BOARD_KERNEL_CMDLINE += androidboot.selinux=enforcing
-BOARD_KERNEL_CMDLINE += init_on_alloc=1 init_on_free=1 slab_nomerge
+BOARD_EROFS_COMPRESSOR := lz4hc
 
 # Hardened Allocator & Zero-Clearnet Privacy Defaults
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -31,11 +22,21 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.callidus.sandboxed_play_optin=1 \
     persist.callidus.apk_static_audit=1
 
-# Callidus Shell & System Packages
+# Callidus OS Boot-Time Hardening Init Script
+PRODUCT_COPY_FILES += \
+    device/callidus/common/init.callidus.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.callidus.rc
+
+# Implemented Callidus Starter System Modules (os-build/android/)
 PRODUCT_PACKAGES += \
-    CallidusSystemUI \
     CallidusLauncher \
-    CallidusShield \
-    CallidusMixnetRouter \
-    CallidusSanitizer \
-    CallidusPlaySandbox
+    CallidusShieldService \
+    privapp-permissions-callidus.xml
+
+# Optional Password Manager (enable after running scripts/02b_build_keepassdx.sh)
+# PRODUCT_PACKAGES += KeePassDX
+
+# Roadmap Native Daemons (uncomment once Kotlin/Rust implementations are added)
+# PRODUCT_PACKAGES += \
+#     CallidusMixnetRouter \
+#     CallidusSanitizer \
+#     CallidusPlaySandbox

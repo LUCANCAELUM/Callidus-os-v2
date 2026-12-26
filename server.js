@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createPhoneStore, registerPhoneRoutes } from "./phone-store.js";
 
@@ -948,6 +949,15 @@ function createOsState() {
     persistVaultOptIn: false,
     deadManMinutes: 15,
     sensors: { camera: false, mic: false, location: false, motion: false },
+    sensorTelemetry: {
+      mode: "handheld",
+      luxOverride: null,
+      headingBaseDeg: 38,
+      calibratedAt: "Boot",
+      sampleSeq: 0,
+      gyroBiasMs: 0.012,
+    },
+    auditTimeline: createInitialAuditTimeline(),
     antiFingerprint: {
       normalizeWebGL: true,
       normalizeFonts: true,
@@ -968,6 +978,7 @@ function createOsState() {
     },
     identity: deriveIdentity("anon-browser", 1),
     kernelConfig: createDefaultKernelConfig(),
+    cpuQuotas: createDefaultCpuQuotas(),
     packets: createInitialPackets(),
     dmesg: createInitialDmesg(),
     passwords: INITIAL_PASSWORDS.map((p) => ({ ...p })),
@@ -979,8 +990,98 @@ function createOsState() {
     },
     circuitGraph: createInitialCircuitGraph(),
     fastboot: createInitialFastbootState(),
+    postQuantumVault: createInitialPqVault(),
     lastAction: "Verified boot completed (4/4 stages)",
     wipeEvents: 0,
+  };
+}
+
+function createInitialAuditTimeline() {
+  const nowHour = new Date().getUTCHours();
+  const seeded = [
+    { app: "Onion Browser", cat: "net", action: "allowed", detail: "3-hop Tor circuit egress", hoursAgo: 0 },
+    { app: "E2EE Messages", cat: "mic", action: "blocked", detail: "Hardware mic kill-switch cut", hoursAgo: 1 },
+    { app: "Camera", cat: "camera", action: "blocked", detail: "HW privacy shutter closed", hoursAgo: 2 },
+    { app: "Maps", cat: "location", action: "blocked", detail: "GPS denied by sandbox policy", hoursAgo: 2 },
+    { app: "Hardware Sensors", cat: "motion", action: "blocked", detail: "Gyro/accelerometer zeroed", hoursAgo: 3 },
+    { app: "Vault Notes", cat: "net", action: "blocked", detail: "Offline-only sandbox enforced", hoursAgo: 4 },
+    { app: "Play Compat Layer", cat: "location", action: "blocked", detail: "Coarse location suppressed", hoursAgo: 5 },
+    { app: "Onion Browser", cat: "net", action: "allowed", detail: "OHTTP DNS resolver frame", hoursAgo: 6 },
+    { app: "Voice Recorder", cat: "mic", action: "blocked", detail: "No foreground session grant", hoursAgo: 8 },
+    { app: "Mail", cat: "net", action: "allowed", detail: "Onion relay IMAP sync", hoursAgo: 9 },
+    { app: "Play Compat Layer", cat: "motion", action: "blocked", detail: "Background step sensor denied", hoursAgo: 11 },
+    { app: "Camera", cat: "camera", action: "allowed", detail: "One-time QR scan grant", hoursAgo: 13 },
+    { app: "E2EE Messages", cat: "net", action: "allowed", detail: "ML-KEM-768 sealed relay", hoursAgo: 14 },
+    { app: "Maps", cat: "location", action: "allowed", detail: "Approximate city once", hoursAgo: 16 },
+    { app: "Weather", cat: "net", action: "blocked", detail: "Using cached local forecast", hoursAgo: 18 },
+    { app: "Play Compat Layer", cat: "camera", action: "blocked", detail: "Background camera blocked", hoursAgo: 20 },
+    { app: "Onion Browser", cat: "net", action: "allowed", detail: "Mixnet chaff heartbeat", hoursAgo: 22 },
+  ];
+  return seeded.map((e, i) => ({
+    id: `aud-${i + 1}`,
+    hour: (nowHour - e.hoursAgo + 24) % 24,
+    hoursAgo: e.hoursAgo,
+    app: e.app,
+    category: e.cat,
+    action: e.action,
+    detail: e.detail,
+    ts: `${String((nowHour - e.hoursAgo + 24) % 24).padStart(2, "0")}:${String((12 + i * 7) % 60).padStart(2, "0")} UTC`,
+  }));
+}
+
+function createDefaultCpuQuotas() {
+  return [
+    { appId: "anon-browser", label: "Onion Browser", cpuCapPct: 80, nice: 0, throttled: false, usagePct: 34 },
+    { appId: "messages", label: "E2EE Messages", cpuCapPct: 60, nice: -2, throttled: false, usagePct: 12 },
+    { appId: "vault-notes", label: "Vault Notes", cpuCapPct: 50, nice: 2, throttled: false, usagePct: 6 },
+    { appId: "system-updates", label: "System Updates", cpuCapPct: 40, nice: 8, throttled: true, usagePct: 9 },
+    { appId: "play-compat", label: "Play Compat Layer", cpuCapPct: 45, nice: 5, throttled: false, usagePct: 21 },
+  ];
+}
+
+function createInitialPqVault() {
+  return {
+    algorithm: "ML-KEM-768 (Kyber) + ML-DSA-65 (Dilithium)",
+    kemPublicKey: `kyber768:pub:${crypto.randomBytes(16).toString("hex")}...`,
+    dsaPublicKey: `dilithium65:pub:${crypto.randomBytes(16).toString("hex")}...`,
+    _kemSecret: crypto.randomBytes(32),
+    _dsaSecret: crypto.randomBytes(32),
+    keyEpoch: 1,
+    sessionsCount: 3,
+    encapsulationCount: 0,
+    hybridMode: true,
+    lastHandshake: "Just now",
+    peerEntropy: "256 bits (Post-Quantum Hybrid)",
+    lastEnvelope: null,
+  };
+}
+
+function publicPqSnapshot(pq) {
+  if (!pq) return null;
+  return {
+    algorithm: pq.algorithm,
+    kemPublicKey: pq.kemPublicKey,
+    dsaPublicKey: pq.dsaPublicKey,
+    keyEpoch: pq.keyEpoch || 1,
+    sessionsCount: pq.sessionsCount || 3,
+    encapsulationCount: pq.encapsulationCount || 0,
+    hybridMode: Boolean(pq.hybridMode),
+    lastHandshake: pq.lastHandshake || "Just now",
+    peerEntropy: pq.peerEntropy || "256 bits (Post-Quantum Hybrid)",
+    lastEnvelope: pq.lastEnvelope
+      ? {
+          id: pq.lastEnvelope.id,
+          algorithm: pq.lastEnvelope.algorithm,
+          kemCiphertext: pq.lastEnvelope.kemCiphertext,
+          sealedPayload: pq.lastEnvelope.sealedPayload,
+          ivHex: pq.lastEnvelope.ivHex,
+          authTagHex: pq.lastEnvelope.authTagHex,
+          sharedSecretPreview: pq.lastEnvelope.sharedSecretPreview,
+          signature: pq.lastEnvelope.signature,
+          keyEpoch: pq.lastEnvelope.keyEpoch,
+          createdAt: pq.lastEnvelope.createdAt,
+        }
+      : null,
   };
 }
 
@@ -1170,6 +1271,8 @@ function buildStatusSnapshot() {
     wipeEvents: os.wipeEvents,
     circuitGraph: os.circuitGraph,
     fastboot: os.fastboot,
+    cpuQuotas: (os.cpuQuotas || []).map((q) => ({ ...q })),
+    postQuantumVault: publicPqSnapshot(os.postQuantumVault),
     comparison: buildComparisonMatrix(),
   };
 }
@@ -1494,8 +1597,241 @@ app.post("/api/sensors/:name/toggle", (req, res) => {
     return res.status(400).json({ error: "Unknown sensor" });
   }
   os.sensors[name] = !os.sensors[name];
+  const now = new Date();
+  const hr = now.getUTCHours();
+  if (!Array.isArray(os.auditTimeline)) os.auditTimeline = createInitialAuditTimeline();
+  os.auditTimeline.unshift({
+    id: `aud-${Date.now()}`,
+    hour: hr,
+    hoursAgo: 0,
+    app: "System Control",
+    category: name,
+    action: os.sensors[name] ? "allowed" : "blocked",
+    detail: `Hardware ${name} kill-switch ${os.sensors[name] ? "opened" : "cut off"}`,
+    ts: now.toISOString().slice(11, 16) + " UTC",
+  });
+  os.auditTimeline = os.auditTimeline.slice(0, 60);
   os.lastAction = `${name.toUpperCase()} kill-switch set to ${os.sensors[name] ? "ALLOWED" : "BLOCKED"}`;
   res.json(buildStatusSnapshot());
+});
+
+app.get("/api/permissions/audit-timeline", (req, res) => {
+  const filter = String(req.query?.filter || "all").toLowerCase();
+  const allowedFilters = new Set(["all", "camera", "mic", "location", "motion", "net"]);
+  const activeFilter = allowedFilters.has(filter) ? filter : "all";
+  const allEvents = Array.isArray(os.auditTimeline) ? os.auditTimeline : createInitialAuditTimeline();
+  const events = activeFilter === "all" ? allEvents : allEvents.filter((e) => e.category === activeFilter);
+  const nowHour = new Date().getUTCHours();
+  const buckets = Array.from({ length: 24 }, (_, idx) => {
+    const hoursAgo = 23 - idx;
+    const hour = (nowHour - hoursAgo + 24) % 24;
+    const matching = events.filter((e) => e.hoursAgo === hoursAgo || (hoursAgo === 0 && e.hour === nowHour));
+    return {
+      hour,
+      hoursAgo,
+      label: `${String(hour).padStart(2, "0")}h`,
+      blocked: matching.filter((e) => e.action === "blocked").length,
+      allowed: matching.filter((e) => e.action === "allowed").length,
+      total: matching.length,
+    };
+  });
+  res.json({
+    filter: activeFilter,
+    totals: {
+      total: events.length,
+      blocked: events.filter((e) => e.action === "blocked").length,
+      allowed: events.filter((e) => e.action === "allowed").length,
+    },
+    buckets,
+    events: events.slice(0, 24),
+  });
+});
+
+// Real-Time Hardware Sensors Telemetry (Magnetometer, Gyroscope, Ambient Light)
+const SENSOR_MODES = new Set(["stationary", "handheld", "moving", "magnet_near"]);
+
+function sampleSensorTelemetry() {
+  const st = os.sensorTelemetry || {
+    mode: "handheld",
+    luxOverride: null,
+    headingBaseDeg: 38,
+    calibratedAt: "Boot",
+    sampleSeq: 0,
+    gyroBiasMs: 0.012,
+  };
+  st.sampleSeq = (st.sampleSeq || 0) + 1;
+  const t = Date.now() / 1000;
+  const mode = SENSOR_MODES.has(st.mode) ? st.mode : "handheld";
+  const noiseOn = Boolean(os.antiFingerprint?.sensorNoise);
+  const motionAllowed = Boolean(os.sensors?.motion);
+  const addNoise = (amp) => (noiseOn ? (Math.random() - 0.5) * 2 * amp : 0);
+
+  // Magnetometer (Earth field ~45-52 µT; magnet_near spikes > 110 µT)
+  let magBaseX = 18.4;
+  let magBaseY = 14.2;
+  let magBaseZ = -41.6;
+  let headingDrift = 0;
+  if (mode === "stationary") {
+    headingDrift = Math.sin(t * 0.25) * 1.1;
+  } else if (mode === "handheld") {
+    headingDrift = Math.sin(t * 0.7) * 14 + Math.cos(t * 0.31) * 8;
+  } else if (mode === "moving") {
+    headingDrift = (t * 24) % 360;
+    magBaseX = 24.0;
+    magBaseY = 18.5;
+  } else if (mode === "magnet_near") {
+    headingDrift = Math.sin(t * 2.1) * 42 + 65;
+    magBaseX = 86.5 + Math.sin(t * 1.8) * 14;
+    magBaseY = 58.2 + Math.cos(t * 1.5) * 11;
+    magBaseZ = -79.4 + Math.sin(t * 1.1) * 8;
+  }
+
+  const headingDeg = ((st.headingBaseDeg + headingDrift + addNoise(3.5)) % 360 + 360) % 360;
+  const rad = (headingDeg * Math.PI) / 180;
+  const magX = Number((magBaseX * Math.cos(rad) - magBaseY * Math.sin(rad) * 0.35 + (mode === "magnet_near" ? 28 : 0) + addNoise(1.6)).toFixed(1));
+  const magY = Number((magBaseX * Math.sin(rad) + magBaseY * Math.cos(rad) * 0.35 + (mode === "magnet_near" ? 22 : 0) + addNoise(1.6)).toFixed(1));
+  const magZ = Number((magBaseZ + Math.sin(t * 0.9) * (mode === "stationary" ? 0.3 : 2.1) + addNoise(1.4)).toFixed(1));
+  const magnitude = Number(Math.sqrt(magX * magX + magY * magY + magZ * magZ).toFixed(1));
+  const interference = magnitude > 78;
+
+  // Gyroscope (gated to zero when os.sensors.motion is cut off)
+  let gx = 0;
+  let gy = 0;
+  let gz = 0;
+  let pitchDeg = 0;
+  let rollDeg = 0;
+  let yawDeg = Math.round(headingDeg);
+  if (motionAllowed) {
+    if (mode === "stationary") {
+      gx = 0.01 * Math.sin(t * 1.4) + addNoise(0.015);
+      gy = 0.01 * Math.cos(t * 1.1) + addNoise(0.015);
+      gz = 0.008 * Math.sin(t * 0.9) + addNoise(0.015);
+      pitchDeg = Math.sin(t * 0.4) * 1.5;
+      rollDeg = Math.cos(t * 0.35) * 1.2;
+    } else if (mode === "handheld") {
+      gx = 0.34 * Math.sin(t * 1.3) + 0.12 * Math.cos(t * 2.4) + addNoise(0.08);
+      gy = 0.28 * Math.cos(t * 1.1) + 0.1 * Math.sin(t * 1.9) + addNoise(0.08);
+      gz = 0.21 * Math.sin(t * 0.85) + addNoise(0.06);
+      pitchDeg = Math.sin(t * 0.8) * 14;
+      rollDeg = Math.cos(t * 0.65) * 11;
+    } else if (mode === "moving") {
+      gx = 0.92 * Math.sin(t * 2.8) + 0.35 * Math.cos(t * 4.2) + addNoise(0.14);
+      gy = 0.78 * Math.cos(t * 2.3) + 0.28 * Math.sin(t * 3.9) + addNoise(0.14);
+      gz = 0.65 * Math.sin(t * 1.9) + addNoise(0.12);
+      pitchDeg = Math.sin(t * 1.5) * 28;
+      rollDeg = Math.cos(t * 1.2) * 24;
+    } else {
+      gx = 0.22 * Math.sin(t * 1.9) + addNoise(0.06);
+      gy = 0.19 * Math.cos(t * 1.6) + addNoise(0.06);
+      gz = 0.15 * Math.sin(t * 1.2) + addNoise(0.05);
+      pitchDeg = Math.sin(t * 0.9) * 9;
+      rollDeg = Math.cos(t * 0.75) * 8;
+    }
+  }
+
+  // Ambient Light Intensity (lux)
+  let baseLux = 340;
+  if (typeof st.luxOverride === "number") {
+    baseLux = st.luxOverride;
+  } else if (mode === "stationary") {
+    baseLux = 210 + Math.sin(t * 0.35) * 14;
+  } else if (mode === "handheld") {
+    baseLux = 460 + Math.sin(t * 0.6) * 95 + Math.cos(t * 0.27) * 40;
+  } else if (mode === "moving") {
+    baseLux = 1650 + Math.sin(t * 0.95) * 780 + Math.cos(t * 0.43) * 320;
+  } else if (mode === "magnet_near") {
+    baseLux = 125 + Math.sin(t * 0.5) * 20;
+  }
+  const lux = Math.max(1, Math.round(baseLux + addNoise(Math.max(8, baseLux * 0.04))));
+  const colorTempK = lux < 60 ? 2700 : lux < 400 ? 3800 : lux < 1500 ? 5000 : 6200;
+  const zone = lux < 25 ? "Dark Room" : lux < 180 ? "Dim Indoor" : lux < 850 ? "Office / Indoor" : lux < 3200 ? "Overcast / Shade" : "Bright Daylight";
+  const autoBrightnessPct = Math.max(12, Math.min(100, Math.round(14 + Math.log10(lux + 1) * 23)));
+
+  return {
+    mode,
+    sampleSeq: st.sampleSeq,
+    sampleRateHz: 4,
+    noiseInjection: noiseOn,
+    motionAllowed,
+    calibratedAt: st.calibratedAt || "Boot",
+    luxOverride: st.luxOverride,
+    magnetometer: {
+      x: magX,
+      y: magY,
+      z: magZ,
+      magnitude,
+      headingDeg: Math.round(headingDeg),
+      unit: "µT",
+      interference,
+    },
+    gyroscope: {
+      x: Number(gx.toFixed(2)),
+      y: Number(gy.toFixed(2)),
+      z: Number(gz.toFixed(2)),
+      pitchDeg: Number(pitchDeg.toFixed(1)),
+      rollDeg: Number(rollDeg.toFixed(1)),
+      yawDeg,
+      unit: "rad/s",
+      gated: !motionAllowed,
+    },
+    ambientLight: {
+      lux,
+      colorTempK,
+      zone,
+      autoBrightnessPct,
+      unit: "lux",
+    },
+    calibration: {
+      magAccuracy: interference ? "Low (Interference)" : "High (±1.5°)",
+      gyroBiasMs: st.gyroBiasMs,
+    },
+    timestamp: new Date().toISOString().slice(11, 19) + " UTC",
+  };
+}
+
+app.get("/api/sensors/telemetry", (_req, res) => {
+  res.json(sampleSensorTelemetry());
+});
+
+app.post("/api/sensors/mode", (req, res) => {
+  if (!os.sensorTelemetry) {
+    os.sensorTelemetry = { mode: "handheld", luxOverride: null, headingBaseDeg: 38, calibratedAt: "Boot", sampleSeq: 0, gyroBiasMs: 0.012 };
+  }
+  if (req.body?.mode !== undefined) {
+    const nextMode = String(req.body.mode);
+    if (!SENSOR_MODES.has(nextMode)) {
+      return res.status(400).json({ error: "Invalid sensor simulation mode" });
+    }
+    os.sensorTelemetry.mode = nextMode;
+    os.lastAction = `Hardware sensor profile set to ${nextMode.replace("_", " ")}`;
+  }
+  if (req.body?.luxOverride !== undefined) {
+    if (req.body.luxOverride === null) {
+      os.sensorTelemetry.luxOverride = null;
+    } else {
+      const lux = Number(req.body.luxOverride);
+      if (!Number.isFinite(lux)) return res.status(400).json({ error: "Invalid luxOverride" });
+      os.sensorTelemetry.luxOverride = Math.max(1, Math.min(10000, Math.round(lux)));
+    }
+  }
+  res.json({ telemetry: sampleSensorTelemetry(), status: buildStatusSnapshot() });
+});
+
+app.post("/api/sensors/calibrate", (_req, res) => {
+  if (!os.sensorTelemetry) {
+    os.sensorTelemetry = { mode: "handheld", luxOverride: null, headingBaseDeg: 38, calibratedAt: "Just now", sampleSeq: 0, gyroBiasMs: 0.004 };
+  }
+  os.sensorTelemetry.headingBaseDeg = 0;
+  os.sensorTelemetry.gyroBiasMs = 0.003;
+  os.sensorTelemetry.calibratedAt = new Date().toISOString().slice(11, 19) + " UTC";
+  os.lastAction = "Calibrated magnetometer hard-iron offsets & gyroscope zero-bias";
+  os.dmesg.push({
+    ts: `[   ${(18.21 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+    level: "INFO",
+    sub: "iio",
+    text: "sensors_hal: compass hard-iron calibration updated; gyro zero-rate bias=0.003 rad/s",
+  });
+  res.json({ telemetry: sampleSensorTelemetry(), status: buildStatusSnapshot() });
 });
 
 app.post("/api/radios/:name/toggle", (req, res) => {
@@ -1678,6 +2014,41 @@ app.post("/api/kernel/thermal", (req, res) => {
   os.kernelConfig.thermalPolicy = policy;
   os.lastAction = `Automated thermal policy set to ${policy}`;
   res.json(buildStatusSnapshot());
+});
+
+app.get("/api/kernel/cpu-quotas", (_req, res) => {
+  res.json({ cpuQuotas: os.cpuQuotas || [] });
+});
+
+app.post("/api/kernel/cpu-quotas", (req, res) => {
+  const appId = String(req.body?.appId || "").trim();
+  const target = (os.cpuQuotas || []).find((q) => q.appId === appId);
+  if (!target) {
+    return res.status(400).json({ error: "Unknown appId for CPU quota" });
+  }
+  if (req.body?.cpuCapPct !== undefined) {
+    const cap = Number(req.body.cpuCapPct);
+    if (!Number.isFinite(cap)) return res.status(400).json({ error: "Invalid cpuCapPct" });
+    target.cpuCapPct = Math.max(10, Math.min(100, Math.round(cap)));
+  }
+  if (req.body?.nice !== undefined) {
+    const nice = Number(req.body.nice);
+    if (!Number.isFinite(nice)) return res.status(400).json({ error: "Invalid nice priority" });
+    target.nice = Math.max(-10, Math.min(19, Math.round(nice)));
+  }
+  if (req.body?.throttled !== undefined) {
+    target.throttled = Boolean(req.body.throttled);
+  }
+  const effectiveCeiling = target.throttled ? Math.min(target.cpuCapPct, 35) : target.cpuCapPct;
+  target.usagePct = Math.min(effectiveCeiling, Math.max(4, Math.round(target.usagePct)));
+  os.lastAction = `CPU quota updated for ${target.label}: cap ${target.cpuCapPct}%, nice ${target.nice}${target.throttled ? " (throttled)" : ""}`;
+  os.dmesg.push({
+    ts: `[   ${(17.105 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+    level: target.throttled ? "WARN" : "INFO",
+    sub: "cgroup",
+    text: `cpu.max: ${target.appId} quota=${target.cpuCapPct * 1000}us/100000us nice=${target.nice} throttle=${target.throttled ? "on" : "off"}`,
+  });
+  res.json({ cpuQuotas: os.cpuQuotas, status: buildStatusSnapshot() });
 });
 
 app.post("/api/kernel/lsm", (req, res) => {
@@ -1982,6 +2353,245 @@ app.post("/api/fastboot/erase", (req, res) => {
   res.json({ fastboot: os.fastboot, status: buildStatusSnapshot() });
 });
 
+// Post-Quantum Hybrid Cryptography (ML-KEM-768 + ML-DSA-65 simulated lattice vault)
+app.post("/api/crypto/pq-rotate", (_req, res) => {
+  const pq = os.postQuantumVault;
+  pq.kemPublicKey = `kyber768:pub:${crypto.randomBytes(16).toString("hex")}...`;
+  pq.dsaPublicKey = `dilithium65:pub:${crypto.randomBytes(16).toString("hex")}...`;
+  pq._kemSecret = crypto.randomBytes(32);
+  pq._dsaSecret = crypto.randomBytes(32);
+  pq.keyEpoch = (pq.keyEpoch || 1) + 1;
+  pq.sessionsCount += 1;
+  pq.lastHandshake = "Just now";
+  pq.lastEnvelope = null;
+  os.lastAction = `Rotated post-quantum lattice keys (Epoch #${pq.keyEpoch}, ML-KEM-768 + ML-DSA-65)`;
+  os.dmesg.push({
+    ts: `[   ${(16.012 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+    level: "SEC",
+    sub: "crypto",
+    text: `pq_crypto: hybrid lattice keys re-exchanged (epoch=${pq.keyEpoch}, ${pq.sessionsCount} active sessions)`,
+  });
+  res.json({ postQuantumVault: publicPqSnapshot(pq), status: buildStatusSnapshot() });
+});
+
+app.post("/api/crypto/pq-encapsulate", (req, res) => {
+  const pq = os.postQuantumVault;
+  const rawMsg = String(req.body?.message || "").trim();
+  const message = (rawMsg || "Callidus post-quantum sealed session payload").slice(0, 280);
+  const kemNonce = crypto.randomBytes(16);
+  const sharedSecret = crypto
+    .createHmac("sha256", pq._kemSecret)
+    .update(Buffer.concat([kemNonce, Buffer.from(`ml-kem-768-epoch-${pq.keyEpoch}`)]))
+    .digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", sharedSecret, iv);
+  const encrypted = Buffer.concat([cipher.update(message, "utf8"), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const kemCiphertext = `kem768:ct:${kemNonce.toString("hex")}:${crypto.randomBytes(12).toString("hex")}`;
+  const sealedPayload = encrypted.toString("base64");
+  const signature = `mldsa65:sig:${crypto
+    .createHmac("sha256", pq._dsaSecret)
+    .update(`${kemCiphertext}|${sealedPayload}|${iv.toString("hex")}|${authTag.toString("hex")}`)
+    .digest("hex")
+    .slice(0, 32)}`;
+
+  pq.encapsulationCount = (pq.encapsulationCount || 0) + 1;
+  pq.lastHandshake = "Just now";
+  pq.lastEnvelope = {
+    id: `pq-${pq.encapsulationCount}`,
+    algorithm: "ML-KEM-768 + AES-256-GCM + ML-DSA-65",
+    kemNonceHex: kemNonce.toString("hex"),
+    kemCiphertext,
+    sealedPayload,
+    ivHex: iv.toString("hex"),
+    authTagHex: authTag.toString("hex"),
+    sharedSecretPreview: `${sharedSecret.toString("hex").slice(0, 12)}…${sharedSecret.toString("hex").slice(-8)}`,
+    signature,
+    keyEpoch: pq.keyEpoch || 1,
+    createdAt: new Date().toISOString().slice(11, 19) + " UTC",
+  };
+  os.lastAction = `Encapsulated & signed payload via ML-KEM-768 + ML-DSA-65 (${pq.lastEnvelope.id})`;
+  os.dmesg.push({
+    ts: `[   ${(16.44 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+    level: "SEC",
+    sub: "crypto",
+    text: `pq_kem: encapsulated ${Buffer.byteLength(message, "utf8")}B envelope=${pq.lastEnvelope.id} epoch=${pq.keyEpoch}`,
+  });
+  res.json({
+    envelope: publicPqSnapshot(pq).lastEnvelope,
+    postQuantumVault: publicPqSnapshot(pq),
+    status: buildStatusSnapshot(),
+  });
+});
+
+app.post("/api/crypto/pq-decapsulate", (req, res) => {
+  const pq = os.postQuantumVault;
+  const env = pq.lastEnvelope;
+  if (!env) {
+    return res.status(400).json({ error: "No encapsulated envelope available. Encrypt a payload first." });
+  }
+  const suppliedCt = req.body?.sealedPayload ? String(req.body.sealedPayload).trim() : env.sealedPayload;
+  const expectedSig = `mldsa65:sig:${crypto
+    .createHmac("sha256", pq._dsaSecret)
+    .update(`${env.kemCiphertext}|${suppliedCt}|${env.ivHex}|${env.authTagHex}`)
+    .digest("hex")
+    .slice(0, 32)}`;
+
+  if (suppliedCt !== env.sealedPayload || expectedSig !== env.signature) {
+    os.dmesg.push({
+      ts: `[   ${(16.81 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+      level: "WARN",
+      sub: "crypto",
+      text: `pq_verify: ML-DSA-65 signature verification FAILED for envelope=${env.id} (ciphertext modified)`,
+    });
+    return res.json({
+      verified: false,
+      tampered: true,
+      error: "ML-DSA-65 signature mismatch — ciphertext rejected before decryption.",
+      algorithm: env.algorithm,
+      status: buildStatusSnapshot(),
+    });
+  }
+
+  try {
+    const sharedSecret = crypto
+      .createHmac("sha256", pq._kemSecret)
+      .update(Buffer.concat([Buffer.from(env.kemNonceHex, "hex"), Buffer.from(`ml-kem-768-epoch-${env.keyEpoch}`)]))
+      .digest();
+    const decipher = crypto.createDecipheriv("aes-256-gcm", sharedSecret, Buffer.from(env.ivHex, "hex"));
+    decipher.setAuthTag(Buffer.from(env.authTagHex, "hex"));
+    const plaintext = Buffer.concat([
+      decipher.update(Buffer.from(suppliedCt, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+    os.lastAction = `Decapsulated & verified PQ envelope ${env.id} (AES-256-GCM + ML-DSA-65 OK)`;
+    os.dmesg.push({
+      ts: `[   ${(16.92 + Math.random()).toFixed(6).padStart(11, " ")}]`,
+      level: "SEC",
+      sub: "crypto",
+      text: `pq_decaps: verified ML-DSA-65 & decrypted envelope=${env.id} (${Buffer.byteLength(plaintext, "utf8")}B)`,
+    });
+    res.json({
+      verified: true,
+      tampered: false,
+      decryptedMessage: plaintext,
+      algorithm: env.algorithm,
+      sharedSecretPreview: env.sharedSecretPreview,
+      keyEpoch: env.keyEpoch,
+      status: buildStatusSnapshot(),
+    });
+  } catch (_err) {
+    res.status(400).json({
+      verified: false,
+      tampered: true,
+      error: "AEAD decryption failed — enclave key may have been rotated.",
+    });
+  }
+});
+
+// Automated Hardware Vendor Blob Compatibility Diagnostic Check
+const DEVICE_VENDOR_BLOBS = {
+  shiba: [
+    { name: "libcamera_lwis_shiba.so", vendor: "Google BigOcean ISP", status: "Extracted & Patched", sha256: "4f91e8a2…c10a" },
+    { name: "aoc_audio_dsp.bin", vendor: "Google AoC DSP", status: "Extracted & Patched", sha256: "91dd84f1…00f4" },
+    { name: "libGLES_mali.so", vendor: "ARM Mali-G715 Immortalis", status: "Extracted & Patched", sha256: "e3b0c442…442b" },
+    { name: "bcm4389_wifi_bt.fw", vendor: "Broadcom BCM4389", status: "Extracted & Patched", sha256: "88fa9b10…cc12" },
+    { name: "shannon_5300g_ril.bin", vendor: "Samsung Shannon 5300g", status: "Isolated (Baseband)", sha256: "1f0c8a9d…33ef" },
+  ],
+  husky: [
+    { name: "libcamera_tele_husky.so", vendor: "Google ISP + Telephoto", status: "Extracted & Patched", sha256: "7a12ce91…91b2" },
+    { name: "libGLES_mali.so", vendor: "ARM Mali-G715 Immortalis", status: "Extracted & Patched", sha256: "e3b0c442…442b" },
+    { name: "bcm4398_wifi7.fw", vendor: "Broadcom BCM4398", status: "Extracted & Patched", sha256: "55dc02b1…8e31" },
+    { name: "uwb_radio_sr100t.bin", vendor: "Qorvo / NXP UWB", status: "Gated by RF Firewall", sha256: "c44b19e0…2a77" },
+    { name: "shannon_5300g_ril.bin", vendor: "Samsung Shannon 5300g", status: "Isolated (Baseband)", sha256: "1f0c8a9d…33ef" },
+  ],
+  tokay: [
+    { name: "libcamera_tokay.so", vendor: "Google Tensor G4 ISP", status: "Extracted & Patched", sha256: "9b330fa8…12d9" },
+    { name: "libGLES_mali_g715.so", vendor: "ARM Mali-G715", status: "Extracted & Patched", sha256: "31ab77d4…7c03" },
+    { name: "aoc_dsp_g4.bin", vendor: "Google AoC DSP", status: "Extracted & Patched", sha256: "6d02f8c3…5a4e" },
+    { name: "wifi7_bt_g4.fw", vendor: "Broadcom Wi-Fi 7", status: "Extracted & Patched", sha256: "aa9184ee…f081" },
+    { name: "shannon_5400_ril.bin", vendor: "Samsung Shannon 5400", status: "Isolated (Baseband)", sha256: "de741bc2…66aa" },
+  ],
+  FP5: [
+    { name: "libGLES_adreno643.so", vendor: "Qualcomm Adreno 643", status: "Extracted & Patched", sha256: "2f88c1e7…b940" },
+    { name: "spectra_isp_hal.so", vendor: "Qualcomm Spectra ISP", status: "Extracted & Patched", sha256: "70c1e9a4…01fd" },
+    { name: "wcn6750_wifi6e.fw", vendor: "Qualcomm WCN6750", status: "Extracted & Patched", sha256: "4e9901da…882c" },
+    { name: "hexagon_adsp.bin", vendor: "Qualcomm Hexagon DSP", status: "Extracted & Patched", sha256: "d15523b8…4409" },
+    { name: "qmi_modem_ril.bin", vendor: "Qualcomm QMI RIL", status: "Isolated (Baseband)", sha256: "61aa42ef…19c4" },
+  ],
+};
+
+app.get("/api/platform/vendor-check", (req, res) => {
+  const requested = String(req.query?.codename || "shiba").trim();
+  let matrix = [];
+  try {
+    const devicesPath = path.join(OS_BUILD_DIR, "device", "callidus_devices.json");
+    const parsed = JSON.parse(fs.readFileSync(devicesPath, "utf8"));
+    matrix = Array.isArray(parsed.targets) ? parsed.targets : [];
+  } catch (_err) {
+    matrix = [];
+  }
+  const target =
+    matrix.find((t) => t.codename === requested) ||
+    matrix[0] || {
+      codename: "shiba",
+      name: "Google Pixel 8",
+      soc: "Google Tensor G3 (ARMv9)",
+      kernelBranch: "android14-gs-pixel-5.15",
+      customAvbKey: true,
+      hardwareMte: true,
+      strongBoxTee: true,
+      extractionTool: "adevtool",
+    };
+  const blobs = DEVICE_VENDOR_BLOBS[target.codename] || DEVICE_VENDOR_BLOBS.shiba;
+  const checks = [
+    {
+      check: "SELinux Enforcing Policy Hook",
+      result: "Passed",
+      details: "Vendor HAL domains isolated from unprivileged app sockets.",
+    },
+    {
+      check: "Custom AVB 2.0 Root Key",
+      result: target.customAvbKey ? "Passed" : "Warning",
+      details: target.customAvbKey
+        ? `Supports offline RSA-4096 avb_custom_key locking (${target.kernelBranch}).`
+        : "Bootloader custom key locking unavailable.",
+    },
+    {
+      check: "Hardware Memory Tagging (MTE)",
+      result: target.hardwareMte ? "Passed" : "Fallback",
+      details: target.hardwareMte
+        ? "Hardware synchronous ARMv9 tag check fault handler supported."
+        : "No hardware MTE on SoC — software hardened_malloc + ASLR fallback active.",
+    },
+    {
+      check: "StrongBox KeyMint TEE",
+      result: target.strongBoxTee ? "Passed" : "Fallback",
+      details: target.strongBoxTee
+        ? "Dedicated Titan M2 StrongBox enclave backed key attestation."
+        : "Uses QTEE KeyMint hardware keystore fallback.",
+    },
+    {
+      check: "Vendor HAL Extraction Tool",
+      result: "Ready",
+      details: `Extract proprietary blobs locally with ${target.extractionTool} from OEM factory image.`,
+    },
+  ];
+  res.json({
+    codename: target.codename,
+    device: `${target.name} (${target.codename})`,
+    soc: target.soc,
+    kernelBranch: target.kernelBranch,
+    extractionTool: target.extractionTool,
+    status: target.hardwareMte ? "Verified Compatible" : "Compatible (Fallback MTE)",
+    availableTargets: matrix.map((t) => ({ codename: t.codename, name: t.name })),
+    blobs,
+    checks,
+    note: "Simulated diagnostic preview against os-build/device/callidus_devices.json. Actual blobs are not bundled and must be extracted on a Linux build host.",
+    scannedAt: new Date().toISOString().slice(11, 19) + " UTC",
+  });
+});
+
 const phoneStore = createPhoneStore();
 registerPhoneRoutes(app, {
   os,
@@ -1994,17 +2604,35 @@ registerPhoneRoutes(app, {
 
 const ALLOWED_BUILD_FILES = [
   { id: "makefile", label: "Build Makefile", relPath: "Makefile" },
+  { id: "install-guide", label: "Install Guide", relPath: "INSTALL.md" },
   { id: "kernel-config", label: "Kernel Config", relPath: "kernel/callidus_hardened_arm64.config" },
+  { id: "android-products", label: "AndroidProducts.mk", relPath: "aosp/AndroidProducts.mk" },
   { id: "board-mk", label: "BoardConfig", relPath: "aosp/BoardConfigCallidus.mk" },
   { id: "product-mk", label: "Product Makefile", relPath: "aosp/callidus_product.mk" },
+  { id: "target-mk", label: "Target Template", relPath: "aosp/callidus_target.mk" },
   { id: "sepolicy", label: "SELinux Policy", relPath: "aosp/callidus_sepolicy.te" },
-  { id: "local-manifest", label: "AOSP Manifest", relPath: "aosp/local_manifest.xml" },
+  { id: "file-contexts", label: "SELinux Contexts", relPath: "aosp/file_contexts" },
+  { id: "init-rc", label: "init.callidus.rc", relPath: "aosp/init.callidus.rc" },
+  { id: "local-manifest", label: "Manifest Note", relPath: "aosp/local_manifest.xml" },
+  { id: "manifest-shusky", label: "Manifest Pixel 8", relPath: "aosp/manifests/local_manifest_shiba_husky.xml" },
+  { id: "manifest-tokay", label: "Manifest Pixel 9", relPath: "aosp/manifests/local_manifest_tokay.xml" },
+  { id: "manifest-fp5", label: "Manifest FP5", relPath: "aosp/manifests/local_manifest_FP5.xml" },
   { id: "avb-sign", label: "AVB Sign Script", relPath: "bootloader/avb_sign.sh" },
   { id: "s0-preflight", label: "00 Preflight", relPath: "scripts/00_preflight_host.sh" },
   { id: "s1-sync", label: "01 Sync AOSP", relPath: "scripts/01_sync_aosp.sh" },
   { id: "s2-vendor", label: "02 Vendor Blobs", relPath: "scripts/02_extract_vendor_blobs.sh" },
+  { id: "s2b-keepassdx", label: "02b KeePassDX", relPath: "scripts/02b_build_keepassdx.sh" },
   { id: "s3-build", label: "03 Build ROM", relPath: "scripts/03_build_kernel_and_rom.sh" },
   { id: "s4-flash", label: "04 Sign & Flash", relPath: "scripts/04_sign_and_flash.sh" },
+  { id: "aosp-launcher-bp", label: "Launcher Android.bp", relPath: "android/CallidusLauncher/Android.bp" },
+  { id: "aosp-launcher-xml", label: "Launcher Manifest", relPath: "android/CallidusLauncher/AndroidManifest.xml" },
+  { id: "aosp-launcher-kt", label: "MainActivity.kt", relPath: "android/CallidusLauncher/src/org/callidusos/launcher/MainActivity.kt" },
+  { id: "aosp-shield-bp", label: "ShieldSvc Android.bp", relPath: "android/CallidusShieldService/Android.bp" },
+  { id: "aosp-shield-xml", label: "ShieldSvc Manifest", relPath: "android/CallidusShieldService/AndroidManifest.xml" },
+  { id: "aosp-shield-kt", label: "ShieldService.kt", relPath: "android/CallidusShieldService/src/org/callidusos/shield/ShieldPrivilegedService.kt" },
+  { id: "aosp-shield-activity", label: "ShieldActivity.kt", relPath: "android/CallidusShieldService/src/org/callidusos/shield/ShieldActivity.kt" },
+  { id: "aosp-privapp-bp", label: "Privapp Android.bp", relPath: "android/Android.bp" },
+  { id: "aosp-privapp", label: "privapp XML", relPath: "android/privapp-permissions-callidus.xml" },
 ];
 
 app.get("/api/platform/artifacts", (_req, res) => {
@@ -2080,6 +2708,35 @@ app.post("/api/platform/avb-preview", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: "AVB preview generation failed", detail: err.message });
   }
+});
+
+app.get("/api/platform/download-build-kit", (_req, res) => {
+  res.setHeader("Content-Type", "application/gzip");
+  res.setHeader("Content-Disposition", 'attachment; filename="callidus-os-build-kit.tar.gz"');
+  res.setHeader("Cache-Control", "no-store");
+  const child = spawn("tar", ["-czf", "-", "-C", __dirname, "os-build"], { stdio: ["ignore", "pipe", "pipe"] });
+  child.stdout.pipe(res);
+  child.on("error", () => {
+    if (!res.headersSent) res.status(500).json({ error: "Failed to package os-build archive" });
+  });
+  child.on("close", (code) => {
+    if (code !== 0 && !res.writableEnded) {
+      res.end();
+    }
+  });
+});
+
+app.get("/sw.js", (_req, res) => {
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Service-Worker-Allowed", "/");
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.join(UI_DIR, "sw.js"));
+});
+
+app.get("/manifest.webmanifest", (_req, res) => {
+  res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.join(UI_DIR, "manifest.webmanifest"));
 });
 
 app.use("/vendor/three/build", express.static(path.join(__dirname, "node_modules", "three", "build")));

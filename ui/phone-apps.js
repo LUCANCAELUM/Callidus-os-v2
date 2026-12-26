@@ -1099,7 +1099,7 @@
       return true;
     }
 
-    // 2. MESSAGES
+    // 2. MESSAGES (Hardened E2EE with Self-Destruct Timers & Safety Numbers)
     if (appId === "messages") {
       titleEl.textContent = "Messages";
       metaEl.textContent = "E2EE";
@@ -1109,6 +1109,7 @@
         if (!thread) {
           ui.activeThread = null;
         } else {
+          // Top Header & Info Strip
           const top = el("div", "inline-head");
           const back = el("button", "deny-link", "← Threads");
           back.type = "button";
@@ -1120,17 +1121,97 @@
           top.append(back, el("strong", "", thread.contact));
           body.appendChild(top);
 
+          const strip = el("div", "e2ee-header-strip");
+          const verifiedOk = Boolean(thread.verifiedSafetyNumbers);
+          const safeBtn = el("button", `btn ${verifiedOk ? "btn-primary" : "btn-secondary"}`, verifiedOk ? "🛡️ Safety Numbers Verified" : "⚠️ Verify Safety Numbers");
+          safeBtn.type = "button";
+          safeBtn.style.fontSize = "10px";
+          safeBtn.onclick = async () => {
+            applyState(await apiRequest("/api/phone/message/verify-safety", { method: "POST", body: JSON.stringify({ contact: thread.contact }) }));
+            openApp("messages");
+          };
+
+          const timerSel = el("select");
+          timerSel.style.width = "95px";
+          timerSel.style.fontSize = "10px";
+          [
+            [0, "Timer: Off"],
+            [10, "10s Burn"],
+            [30, "30s Burn"],
+            [60, "1m Burn"],
+            [300, "5m Burn"],
+          ].forEach(([sec, lbl]) => {
+            const opt = el("option", "", lbl);
+            opt.value = String(sec);
+            if (Number(thread.disappearingTimer || 0) === sec) opt.selected = true;
+            timerSel.appendChild(opt);
+          });
+          timerSel.onchange = async () => {
+            applyState(
+              await apiRequest("/api/phone/message/timer", {
+                method: "POST",
+                body: JSON.stringify({ contact: thread.contact, timer: Number(timerSel.value) }),
+              })
+            );
+            openApp("messages");
+          };
+
+          strip.append(safeBtn, timerSel);
+          body.appendChild(strip);
+
+          // Safety Numbers Modal / Sheet if clicked
+          if (thread.showSafetyModal) {
+            const modal = el("div", "safety-modal-sheet");
+            modal.appendChild(el("div", "section-title", `Safety Fingerprint for ${thread.contact}`));
+            modal.appendChild(el("p", "muted-note", "Verify these numbers out-of-band to ensure zero MITM interception."));
+            const numBlock = el("div", "safety-number-block", thread.safetyFingerprint || "34091 88412 90145 22910 88412 30192");
+            modal.appendChild(numBlock);
+            const closeM = el("button", "btn btn-secondary btn-block", "Close Fingerprint");
+            closeM.type = "button";
+            closeM.onclick = () => {
+              thread.showSafetyModal = false;
+              openApp("messages");
+            };
+            modal.appendChild(closeM);
+            body.appendChild(modal);
+          }
+
+          // Message List
           const list = el("div", "msg-list");
-          thread.items.forEach((m) => {
+          (thread.items || []).forEach((m) => {
             const bubble = el("div", `msg-bubble ${m.from}`);
-            bubble.append(el("div", "", m.text), el("small", "", m.time));
+            const textEl = el("div", "", m.text);
+            const metaRow = el("div", "");
+            metaRow.style.display = "flex";
+            metaRow.style.alignItems = "center";
+            metaRow.style.justifyContent = "space-between";
+            metaRow.style.marginTop = "2px";
+            metaRow.style.fontSize = "9.5px";
+            metaRow.style.opacity = "0.8";
+
+            const timeSpan = el("span", "", `${m.time} · Ratchet ${m.ratchetKey || "#482"}`);
+            metaRow.appendChild(timeSpan);
+
+            if (m.burnAt && m.burnAt > Date.now()) {
+              const leftSec = Math.max(1, Math.ceil((m.burnAt - Date.now()) / 1000));
+              const burnBadge = el("span", "burn-timer-badge expiring", `🔥 ${leftSec}s`);
+              metaRow.appendChild(burnBadge);
+
+              setTimeout(async () => {
+                await apiRequest("/api/phone/message/burn", { method: "POST", body: JSON.stringify({ contact: thread.contact, messageId: m.id }) });
+                if (ui.activeThread === thread.id) openApp("messages");
+              }, leftSec * 1000);
+            }
+
+            bubble.append(textEl, metaRow);
             list.appendChild(bubble);
           });
           body.appendChild(list);
 
+          // Composer Form
           const form = el("div", "composer-row");
           const input = el("input", "text-input");
-          input.placeholder = "Encrypted message (auto-stripped)...";
+          input.placeholder = "Encrypted E2EE message (Sealed Sender)...";
           const send = el("button", "btn btn-primary btn-compact", "Send");
           send.type = "button";
           send.onclick = async () => {
@@ -1139,7 +1220,12 @@
               applyState(
                 await apiRequest("/api/phone/message", {
                   method: "POST",
-                  body: JSON.stringify({ contact: thread.contact, text: input.value }),
+                  body: JSON.stringify({
+                    contact: thread.contact,
+                    text: input.value,
+                    expiresIn: thread.disappearingTimer || 0,
+                    sealedSender: true,
+                  }),
                 })
               );
             } catch {
@@ -1157,7 +1243,12 @@
       phone.threads.forEach((t) => {
         const item = el("button", `list-card${t.unread ? " unread" : ""}`);
         item.type = "button";
-        item.append(el("strong", "", t.contact), el("span", "muted-note", t.preview));
+        const titleRow = el("div", "");
+        titleRow.style.display = "flex";
+        titleRow.style.alignItems = "center";
+        titleRow.style.justifyContent = "space-between";
+        titleRow.append(el("strong", "", t.contact), t.disappearingTimer ? el("span", "burn-timer-badge", `🔥 ${t.disappearingTimer}s`) : el("span", "", ""));
+        item.append(titleRow, el("span", "muted-note", t.preview));
         item.onclick = () => {
           ui.activeThread = t.id;
           openApp("messages");

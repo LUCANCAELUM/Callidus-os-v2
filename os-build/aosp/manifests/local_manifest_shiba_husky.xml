@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- Callidus OS per-target local manifest: Google Pixel 8 (shiba) & Pixel 8 Pro (husky) -->
+  <!-- Installed into .repo/local_manifests/callidus.xml by scripts/01_sync_aosp.sh -->
+  <!-- Run on a dedicated Linux build workstation alongside AOSP android-15.0.0_rX -->
+
+  <remote name="graphene-upstream" fetch="https://github.com/GrapheneOS" />
+
+  <!-- Tensor G3 (shusky) kernel tree matching callidus_devices.json -->
+  <project path="kernel/google/shusky" name="kernel_google_shusky" remote="graphene-upstream" revision="15" />
+
+  <!-- Vendor extraction tooling (proprietary blobs generated locally, NEVER committed) -->
+  <project path="vendor/adevtool" name="adevtool" remote="graphene-upstream" revision="main" />
+</manifest>

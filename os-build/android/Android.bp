@@ -1,0 +1,9 @@
+// Callidus OS — Soong Prebuilt Module for Privileged Permission Allowlist
+// Place inside packages/apps/CallidusPermissions/Android.bp alongside privapp-permissions-callidus.xml.
+
+prebuilt_etc {
+    name: "privapp-permissions-callidus.xml",
+    src: "privapp-permissions-callidus.xml",
+    sub_dir: "permissions",
+    filename_from_src: true,
+}

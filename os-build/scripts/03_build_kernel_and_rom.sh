@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Callidus OS — Step 3: Build Hardened ARM64 Linux Kernel & AOSP Target Files
+# Callidus OS — Step 3: Validate Tree, Build Hardened ARM64 Kernel & AOSP Target Files
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,17 +10,68 @@ JOBS="${JOBS:-$(nproc)}"
 OUT_RELEASE="${WORK_DIR}/out/callidus-release-${TARGET}"
 
 case "$TARGET" in
-  shiba|husky|tokay)
+  shiba|husky)
     KERNEL_DIR="${WORK_DIR}/kernel/google/shusky"
+    VENDOR_DIR="${WORK_DIR}/vendor/google_devices/${TARGET}"
+    BOARD_MK_CHECK=("${WORK_DIR}/device/google/shusky/${TARGET}/BoardConfig.mk" "${WORK_DIR}/device/google/shusky/BoardConfig-common.mk")
+    ;;
+  tokay)
+    KERNEL_DIR="${WORK_DIR}/kernel/google/caimito"
+    VENDOR_DIR="${WORK_DIR}/vendor/google_devices/tokay"
+    BOARD_MK_CHECK=("${WORK_DIR}/device/google/caimito/tokay/BoardConfig.mk" "${WORK_DIR}/device/google/caimito/BoardConfig-common.mk")
     ;;
   FP5)
     KERNEL_DIR="${WORK_DIR}/kernel/fairphone/qcm6490"
+    VENDOR_DIR="${WORK_DIR}/vendor/fairphone/FP5"
+    BOARD_MK_CHECK=("${WORK_DIR}/device/fairphone/FP5/BoardConfig.mk")
     ;;
   *)
     echo "ERROR: Unsupported target '$TARGET'." >&2
     exit 1
     ;;
 esac
+
+echo "[0/3] Validating staged Callidus OS tree before long AOSP build..."
+REQUIRED_PATHS=(
+  "${WORK_DIR}/device/callidus/common/AndroidProducts.mk"
+  "${WORK_DIR}/device/callidus/common/callidus_product.mk"
+  "${WORK_DIR}/device/callidus/common/BoardConfigCallidus.mk"
+  "${WORK_DIR}/device/callidus/common/callidus_${TARGET}.mk"
+  "${WORK_DIR}/device/callidus/common/init.callidus.rc"
+  "${WORK_DIR}/device/callidus/common/sepolicy/callidus_sepolicy.te"
+  "${WORK_DIR}/device/callidus/common/sepolicy/file_contexts"
+  "${WORK_DIR}/packages/apps/CallidusLauncher/Android.bp"
+  "${WORK_DIR}/packages/apps/CallidusLauncher/AndroidManifest.xml"
+  "${WORK_DIR}/packages/apps/CallidusShieldService/Android.bp"
+  "${WORK_DIR}/packages/apps/CallidusShieldService/AndroidManifest.xml"
+  "${WORK_DIR}/packages/apps/CallidusPermissions/Android.bp"
+  "${WORK_DIR}/packages/apps/CallidusPermissions/privapp-permissions-callidus.xml"
+)
+for req in "${REQUIRED_PATHS[@]}"; do
+  if [[ ! -s "$req" ]]; then
+    echo "ERROR: Missing required staged file: ${req}" >&2
+    echo "  Run scripts/01_sync_aosp.sh ${TARGET} first." >&2
+    exit 1
+  fi
+done
+
+if [[ ! -d "$VENDOR_DIR" ]]; then
+  echo "ERROR: Vendor blobs directory not found: ${VENDOR_DIR}" >&2
+  echo "  Run scripts/02_extract_vendor_blobs.sh ${TARGET} <factory-image.zip> first." >&2
+  exit 1
+fi
+
+BOARD_WIRED=0
+for bmk in "${BOARD_MK_CHECK[@]}"; do
+  if [[ -f "$bmk" ]] && grep -Fq "device/callidus/common/BoardConfigCallidus.mk" "$bmk"; then
+    BOARD_WIRED=1
+    break
+  fi
+done
+if (( BOARD_WIRED == 0 )); then
+  echo "WARN: Could not confirm BoardConfigCallidus.mk is included in ${BOARD_MK_CHECK[*]}."
+  echo "  Continuing only if your device tree includes it indirectly."
+fi
 
 mkdir -p "$OUT_RELEASE"
 
@@ -37,8 +88,7 @@ if [[ -f "${KERNEL_DIR}/scripts/kconfig/merge_config.sh" ]]; then
     ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig "$FRAG"
   )
 else
-  echo "  NOTE: ${KERNEL_DIR} not yet synced; config fragment ready at ${FRAG}"
-  echo "  After syncing kernel source, re-run this script on your Linux build host."
+  echo "  ERROR: ${KERNEL_DIR} not yet synced; config fragment ready at ${FRAG}" >&2
   exit 1
 fi
 
@@ -61,4 +111,10 @@ for img in boot.img init_boot.img vendor_boot.img system.img vendor.img product.
   fi
 done
 
-echo "PASS: Build outputs staged at ${OUT_RELEASE}. Next step: run 04_sign_and_flash.sh ${TARGET}"
+echo "Generating SHA256SUMS integrity manifest..."
+(
+  cd "$OUT_RELEASE"
+  sha256sum ./*.img > SHA256SUMS
+)
+
+echo "PASS: Build outputs staged & checksummed at ${OUT_RELEASE}. Next step: run 04_sign_and_flash.sh ${TARGET}"

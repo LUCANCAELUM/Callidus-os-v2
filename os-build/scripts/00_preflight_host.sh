@@ -37,7 +37,7 @@ if (( AVAIL_GB < MIN_DISK_GB )); then
   FAIL=1
 fi
 
-REQUIRED_TOOLS=(git python3 openssl unzip jq curl adb fastboot make gcc g++ clang node)
+REQUIRED_TOOLS=(git python3 openssl unzip jq curl adb fastboot make gcc g++ clang node sha256sum tar)
 MISSING=()
 for tool in "${REQUIRED_TOOLS[@]}"; do
   if ! command -v "$tool" >/dev/null 2>&1; then

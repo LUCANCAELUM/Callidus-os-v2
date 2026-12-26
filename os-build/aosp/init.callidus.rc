@@ -1,0 +1,25 @@
+# Callidus OS — Boot-Time Kernel Hardening & Service Definitions
+# Installed to /system/etc/init/init.callidus.rc
+
+on post-fs-data
+    # Restrict kernel pointer & dmesg exposure to privileged root only
+    write /proc/sys/kernel/kptr_restrict 2
+    write /proc/sys/kernel/dmesg_restrict 1
+    write /proc/sys/kernel/yama/ptrace_scope 2
+    write /proc/sys/fs/protected_hardlinks 1
+    write /proc/sys/fs/protected_symlinks 1
+
+# Optional native daemons (disabled until binaries are built into /system/bin/)
+service callidus_mixnet /system/bin/callidus_mixnet_daemon
+    class late_start
+    user system
+    group system inet net_raw net_admin
+    disabled
+    oneshot
+
+service callidus_sanitizer /system/bin/callidus_sanitizer_service
+    class late_start
+    user system
+    group system
+    disabled
+    oneshot

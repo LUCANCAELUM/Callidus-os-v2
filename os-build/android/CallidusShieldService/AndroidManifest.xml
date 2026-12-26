@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.callidusos.shield"
+    android:sharedUserId="android.uid.system">
+
+    <!-- Privileged permissions explicitly allowlisted in privapp-permissions-callidus.xml -->
+    <uses-permission android:name="android.permission.MANAGE_SENSOR_PRIVACY" />
+    <uses-permission android:name="android.permission.MANAGE_NETWORK_POLICY" />
+    <uses-permission android:name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
+
+    <!-- Signature permission restricting cross-app calls to Callidus system components -->
+    <permission
+        android:name="org.callidusos.permission.CONTROL_SHIELD"
+        android:protectionLevel="signature|privileged" />
+
+    <application
+        android:allowBackup="false"
+        android:directBootAware="true"
+        android:label="Callidus Shield"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <service
+            android:name=".ShieldPrivilegedService"
+            android:exported="true"
+            android:permission="org.callidusos.permission.CONTROL_SHIELD" />
+
+        <activity
+            android:name=".ShieldActivity"
+            android:exported="true"
+            android:label="Callidus Shield"
+            android:launchMode="singleTop"
+            android:permission="org.callidusos.permission.CONTROL_SHIELD">
+            <intent-filter>
+                <action android:name="org.callidusos.action.OPEN_SHIELD" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

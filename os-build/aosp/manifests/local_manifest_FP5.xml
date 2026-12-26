@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- Callidus OS per-target local manifest: Fairphone 5 (FP5) -->
+  <!-- Installed into .repo/local_manifests/callidus.xml by scripts/01_sync_aosp.sh -->
+  <!-- Run on a dedicated Linux build workstation alongside AOSP android-15.0.0_rX -->
+
+  <remote name="fairphone-upstream" fetch="https://code.fairphone.com/gerrit" />
+
+  <!-- Qualcomm QCM6490 kernel tree matching callidus_devices.json & 03_build_kernel_and_rom.sh -->
+  <!-- Verify exact branch/tag against Fairphone's official Android 15 kernel release before syncing -->
+  <project path="kernel/fairphone/qcm6490" name="fp-kernel/qcm6490" remote="fairphone-upstream" revision="refs/heads/main" />
+
+  <!-- Fairphone 5 vendor blobs must be extracted locally via extract-files.sh from the official Fairphone OS factory image -->
+</manifest>

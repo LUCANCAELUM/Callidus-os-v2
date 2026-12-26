@@ -7,6 +7,14 @@
   <meta name="description" content="Privacy-first interactive mobile OS shell featuring a flagship mobile interface combined with GrapheneOS exploit mitigation, Tails OS amnesia, adaptive mixnet chaffing, RF isolation, and automated metadata stripping." />
   <meta property="og:title" content="Callidus OS" />
   <meta property="og:description" content="Privacy-first flagship mobile OS shell combining verified boot, hardened memory, amnesic RAM sessions, RF isolation, and mixnet routing." />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Callidus OS" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -30,6 +38,7 @@
       </p>
 
       <div class="quick-actions">
+        <button id="installAppBtn" class="btn btn-primary" type="button">Install App</button>
         <button id="toggleThemeBtn" class="btn btn-secondary" type="button">Light Theme</button>
         <button id="replayBootBtn" class="btn btn-secondary" type="button">Replay 3D Boot</button>
         <button id="desktopAuditBtn" class="btn btn-secondary" type="button">Run Leak Audit</button>
@@ -170,6 +179,9 @@
           </div>
           <div class="brief-actions" id="homeBriefActions"></div>
         </div>
+
+        <!-- Fluid Glassmorphic Interactive Widget Stack -->
+        <div class="glass-widget-stack" id="glassWidgetStack" aria-label="Interactive Widget Stack"></div>
 
         <!-- Quick Local Finder Trigger -->
         <button type="button" class="home-finder-bar" id="homeFinderBtn" aria-label="Open Local Finder">
@@ -371,6 +383,27 @@
         <button type="button" class="nav-micro" id="openRecentsBtn" aria-label="Recent Apps">Recents</button>
       </nav>
     </main>
+  </div>
+
+  <div id="offlineBanner" class="offline-banner hidden" role="status" aria-live="polite">
+    <span class="offline-dot" aria-hidden="true"></span>
+    <span>Offline Mode — Running from cached Callidus OS shell</span>
+  </div>
+
+  <div id="iosInstallModal" class="ios-install-modal hidden" role="dialog" aria-modal="true" aria-labelledby="iosInstallTitle">
+    <div class="ios-install-card">
+      <h3 id="iosInstallTitle">Install Callidus OS</h3>
+      <p id="iosInstallBody">
+        To install on iPhone or iPad, tap the <strong>Share</strong> button in Safari, then choose <strong>Add to Home Screen</strong>.
+      </p>
+      <p class="ios-install-note">
+        Note: Installing as a PWA puts the offline Callidus OS shell on your home screen. To flash a bare-metal ARM64 ROM onto an unlocked Pixel or Fairphone, download the <strong>Linux Build Kit</strong> inside Memory → OS Build.
+      </p>
+      <div class="ios-install-actions">
+        <a class="btn btn-secondary" href="/api/platform/download-build-kit" download="callidus-os-build-kit.tar.gz">Download Linux Build Kit</a>
+        <button id="closeIosInstallBtn" class="btn btn-primary" type="button">Close</button>
+      </div>
+    </div>
   </div>
 
   <script src="icons.js"></script>

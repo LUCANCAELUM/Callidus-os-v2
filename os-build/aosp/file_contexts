@@ -1,0 +1,5 @@
+# Callidus OS — SELinux File Contexts (paired with callidus_sepolicy.te)
+# Ensures init_daemon_domain() targets have matching executable labels.
+
+/system/bin/callidus_mixnet_daemon      u:object_r:callidus_mixnet_daemon_exec:s0
+/system/bin/callidus_sanitizer_service  u:object_r:callidus_sanitizer_service_exec:s0
